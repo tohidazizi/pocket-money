@@ -34,7 +34,8 @@ else
                 </MudText>
             </div>
             <MudSpacer />
-            <MudMenu Icon="@Icons.Material.Outlined.Settings" AriaLabel="Household menu">
+            <MudMenu Icon="@Icons.Material.Outlined.Settings" AriaLabel="Household menu"
+                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                 <MudMenuItem Icon="@Icons.Material.Outlined.Edit" OnClick="() => OpenSettingsAsync()">Household settings</MudMenuItem>
                 <MudMenuItem Icon="@Icons.Material.Outlined.PersonAdd" OnClick="() => OpenInviteAsync()"
                              Disabled="@(h.Parents.Count >= h.MaxParents)">Invite a parent</MudMenuItem>

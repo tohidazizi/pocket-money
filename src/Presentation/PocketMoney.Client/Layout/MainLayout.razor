@@ -60,9 +60,6 @@
             builder.AddMarkupContent(0,
                 $"<a href=\"/parent\" class=\"{(IsActive("/parent") ? "active" : "")}\">" +
                 "<span class=\"material-symbols-outlined\">home</span><span>Home</span></a>");
-            builder.AddMarkupContent(1,
-                $"<a href=\"/parent/settings\" class=\"{(IsActive("/parent/settings") ? "active" : "")}\">" +
-                "<span class=\"material-symbols-outlined\">settings</span><span>Settings</span></a>");
         }
         else if (State.Current == AppState.SessionKind.Child)
         {

@@ -5,6 +5,13 @@
          placeholder and _framework/blazor.webassembly 404s. -->
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
   </PropertyGroup>
+  <!-- Preserve the PocketMoney.Global assembly from WASM trimming so
+       CurrencyType.Supported (reflection-based discovery over Assembly.GetTypes)
+       finds all ISO-4217 subtype records at runtime. Without this the linker
+       removes the USD/EUR/... record types and the currency dropdowns are empty. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="PocketMoney.Global" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../PocketMoney.Shared/PocketMoney.Shared.csproj" />
     <ProjectReference Include="../../Application/PocketMoney.Application.Model/PocketMoney.Application.Model.csproj" />

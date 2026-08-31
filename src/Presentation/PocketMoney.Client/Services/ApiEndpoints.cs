@@ -12,7 +12,7 @@ namespace PocketMoney.Client.Services;
 /// </summary>
 public sealed class ApiEndpoints
 {
-    public const string DefaultBase = "http://localhost:5199";
+    public const string DefaultBase = "http://localhost:5156";
     private const string ConfigPath = "pm-config.json";
 
     public string BaseUrl { get; }

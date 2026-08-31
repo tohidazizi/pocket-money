@@ -4,7 +4,7 @@
 // globals (firebase-app-compat.js / firebase-auth-compat.js in index.html),
 // which expose the classic `firebase` global namespace.
 
-const pmFirebase = (() => {
+globalThis.pmFirebase = (() => {
   let app = null;
   let auth = null;
   let googleProvider = null;
@@ -46,8 +46,17 @@ const pmFirebase = (() => {
     },
 
     // Current user's fresh ID token (for API calls). null if signed out.
+    // After a page refresh Firebase restores auth state from IndexedDB
+    // asynchronously — we subscribe to onAuthStateChanged once and wait for
+    // the initial resolution before checking currentUser.
     async getIdToken() {
       await ensureInit();
+      await new Promise(resolve => {
+        const unsub = auth.onAuthStateChanged(() => {
+          unsub();
+          resolve();
+        });
+      });
       const user = auth.currentUser;
       if (!user) return null;
       return await user.getIdToken(true);
@@ -60,12 +69,12 @@ const pmFirebase = (() => {
           const shape = user ? _userShape(user) : null;
           dotNetRef.invokeMethodAsync('OnAuthChanged', shape);
         });
-        window.__pmFirebaseUnsub = unsub;
+          globalThis.__pmFirebaseUnsub = unsub;
       });
     },
 
     unsubscribe() {
-      if (window.__pmFirebaseUnsub) { window.__pmFirebaseUnsub(); window.__pmFirebaseUnsub = null; }
+        if (globalThis.__pmFirebaseUnsub) { globalThis.__pmFirebaseUnsub(); globalThis.__pmFirebaseUnsub = null; }
     },
 
     async signOut() {
