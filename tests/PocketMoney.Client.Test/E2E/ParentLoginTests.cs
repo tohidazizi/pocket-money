@@ -20,9 +20,9 @@ public class ParentLoginTests
     public ParentLoginTests(PlaywrightFixture pw) => _pw = pw;
 
     /// <summary>Navigates to parent login and waits for WASM + Google Fonts.</summary>
-    private static async Task GotoLoginAsync(IPage page)
+    private async Task GotoLoginAsync(IPage page)
     {
-        await page.GotoAsync("https://client-production-ba8c.up.railway.app/login/parent",
+        await page.GotoAsync($"{_pw.BaseUrl}/login/parent",
             new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
         await page.WaitForTimeoutAsync(8000);
         await page.EvaluateAsync("() => document.fonts.ready");

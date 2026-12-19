@@ -13,7 +13,8 @@ public class PlaywrightFixture : IAsyncLifetime
 
     public IBrowser Browser => _browser ?? throw new InvalidOperationException("Fixture not initialized");
 
-    public string BaseUrl { get; set; } = "https://client-production-ba8c.up.railway.app";
+    public string BaseUrl { get; set; } =
+        Environment.GetEnvironmentVariable("POCKETMONEY_E2E_BASE_URL")?.TrimEnd('/') ?? "http://localhost:5117";
 
     public async Task InitializeAsync()
     {

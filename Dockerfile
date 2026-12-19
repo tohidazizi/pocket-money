@@ -1,9 +1,8 @@
 # Pocket-Money API — Railway deployment unit (CI/CD doc §4.2)
 #
-# Multi-stage build on .NET 10 LTS (decision 2026-08-16). Base images pinned;
-# bump deliberately with global.json.
+# Multi-stage build on .NET 11. Base images pinned; bump deliberately with global.json.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy solution + props first for better layer caching
@@ -19,9 +18,9 @@ RUN dotnet restore "src/Presentation/PocketMoney.Api/PocketMoney.Api.csproj"
 RUN dotnet publish "src/Presentation/PocketMoney.Api/PocketMoney.Api.csproj" \
     -c Release -o /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 # Explicit WORKDIR + non-root USER (CI doc §4.2): predictable runtime
-# context regardless of base-image defaults. The .NET 10 base image is
+# context regardless of base-image defaults. The .NET 11 base image is
 # Azure Linux (no adduser/useradd) — chown the published files and run
 # as UID 1000 instead.
 WORKDIR /app

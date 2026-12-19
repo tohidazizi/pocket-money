@@ -3,6 +3,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Presentation/PocketMoney.Api/PocketMoney.Api.csproj" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />

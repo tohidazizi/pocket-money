@@ -20,7 +20,9 @@ public static class FirebaseAuthHelper
     /// </summary>
     public static string FirebaseConfigPath
     {
-        get => _cachedConfigPath ?? "https://client-production-ba8c.up.railway.app/firebase-config.json";
+        get => _cachedConfigPath
+            ?? Environment.GetEnvironmentVariable("POCKETMONEY_E2E_BASE_URL")?.TrimEnd('/') + "/firebase-config.json"
+            ?? "http://localhost:5117/firebase-config.json";
         set => _cachedConfigPath = value;
     }
 
