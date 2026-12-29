@@ -1,0 +1,17 @@
+﻿@inherits LayoutComponentBase
+
+<MudLayout>
+    <MudAppBar Elevation="0" Fixed="true">
+        <MudText Typo="Typo.h5" Class="font-weight-bold">Pocket Money</MudText>
+        <MudSpacer />
+        <SectionOutlet SectionName="Authenticated" />
+    </MudAppBar>
+
+    <SectionOutlet SectionName="NavigationRail" />
+
+    <MudMainContent>
+        @Body
+    </MudMainContent>
+
+    <SectionOutlet SectionName="Footer" />
+</MudLayout>

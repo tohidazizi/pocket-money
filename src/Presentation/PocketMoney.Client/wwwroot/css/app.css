@@ -168,6 +168,22 @@ body.has-bottom-nav .pm-main { padding-bottom: calc(var(--touch) + var(--sp-5));
   padding: var(--sp-7) var(--sp-4); font-weight:600;
 }
 
+/* Shared page and component presentation (moved from Razor inline styles) */
+.pm-muted { color: var(--on-surface-variant); }
+.pm-centered { text-align: center; }
+.pm-full-width-centered { width: 100%; text-align: center; }
+.pm-surface-paper { background: var(--surface); }
+.pm-cursor-pointer { cursor: pointer; }
+.pm-cursor-default { cursor: default; }
+.pm-icon-landing { font-size: 64px; color: var(--primary); }
+.pm-icon-login-child { font-size: 48px; color: var(--secondary); }
+.pm-icon-login-parent { font-size: 48px; color: var(--primary); }
+.pm-icon-idle-lock { font-size: 40px; color: var(--primary); }
+.pm-icon-lock-badge { font-size: 14px; }
+.pm-icon-google { color: #ea4335; }
+
+.pm-landing-container { min-height: 80vh; display: flex; align-items: center; }
+
 /* MudBlazor theme overrides — Ledger Paper */
 .mud-application-fontoverride, body .mud-typography-body1 { font-family: "Nunito", sans-serif; }
 .mud-primary-text { color: var(--primary) !important; }
@@ -179,9 +195,9 @@ body.has-bottom-nav .pm-main { padding-bottom: calc(var(--touch) + var(--sp-5));
 .mud-button-text { border-radius: 999px !important; }
 .mud-input-control input, .mud-input-control textarea { font-family:"Nunito",sans-serif; }
 
-/* Parent idle-lock overlay */
+/* Parent idle-lock overlay (z-index > MudBlazor dialogs/popovers/snackbars) */
 .pm-idle-overlay {
-  position:fixed; inset:0; z-index:1400; background: rgba(38,49,42,.45);
+  position:fixed; inset:0; z-index:2000; background: rgba(38,49,42,.45);
   display:flex; align-items:center; justify-content:center; padding:var(--sp-4);
 }
 .pm-idle-card { background:var(--surface); border-radius:var(--r-xl); box-shadow:var(--elev-2); padding:var(--sp-6); max-width:360px; width:100%; text-align:center; }

@@ -29,7 +29,7 @@ else
         <div class="d-flex align-center mb-2">
             <div>
                 <MudText Typo="Typo.h4">@(h.DisplayName ?? "Your Household")</MudText>
-                <MudText Typo="Typo.caption" Style="color:var(--on-surface-variant)">
+                <MudText Typo="Typo.caption" Class="pm-muted">
                     @(h.DefaultCurrency?.Title ?? "No default currency yet")
                 </MudText>
             </div>
@@ -51,7 +51,7 @@ else
         @* Pending invitations *@
         @if (h.PendingInvitations.Count > 0)
         {
-            <MudPaper Elevation="0" Class="pa-3 mb-3" Style="background:var(--surface-variant)">
+            <MudPaper Elevation="0" Class="pa-3 mb-3 pm-surface-paper">
                 <MudText Typo="Typo.subtitle2" Class="mb-1">Pending invitations</MudText>
                 @foreach (var inv in h.PendingInvitations)
                 {
@@ -89,7 +89,7 @@ else
                                 <MudAvatar Color="Color.Secondary">@child.DisplayName[..1].ToUpperInvariant()</MudAvatar>
                                 <div class="ml-3">
                                     <MudText Typo="Typo.subtitle1">@child.DisplayName</MudText>
-                                    <MudText Typo="Typo.caption" Style="color:var(--on-surface-variant)">@child.AccountId</MudText>
+                                    <MudText Typo="Typo.caption" Class="pm-muted">@child.AccountId</MudText>
                                 </div>
                                 <MudSpacer />
                                 @if (child.Locked)
@@ -116,6 +116,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        await State.EnsureRestoredAsync();
         if (State.Current != AppState.SessionKind.Parent)
         {
             Nav.NavigateTo("/login/parent");
@@ -157,7 +158,8 @@ else
         }
 
         // First-parent onboarding: no household name or no own PIN yet (FR-P3).
-        if (State.Household is { } h)
+        // Skip while idle-locked (C3) so onboarding modals cannot appear behind/over the lock screen.
+        if (!State.IsParentLocked && State.Household is { } h)
         {
             var me = h.Parents.FirstOrDefault(p => p.Id == _myUid)
                      ?? h.Parents.FirstOrDefault(p => p.IsOwner);

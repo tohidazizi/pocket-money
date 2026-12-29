@@ -19,7 +19,7 @@
             <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" OnClick="GoBackToParent" aria-label="Back to dashboard" />
             <div>
                 <MudText Typo="Typo.h4">@_child.DisplayName</MudText>
-                <MudText Typo="Typo.caption" Style="color:var(--on-surface-variant)">@_child.AccountId</MudText>
+                <MudText Typo="Typo.caption" Class="pm-muted">@_child.AccountId</MudText>
             </div>
             <MudSpacer />
             @if (_child.Locked)
@@ -64,6 +64,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await State.EnsureRestoredAsync();
         if (State.Current != AppState.SessionKind.Parent)
         {
             Nav.NavigateTo("/login/parent");

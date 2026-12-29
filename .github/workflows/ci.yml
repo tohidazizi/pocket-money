@@ -48,8 +48,10 @@ jobs:
       # Unit tests + integration tests against the service-container Postgres.
       # The Api.Test fixture drops/creates pocketmoney_test and applies EF
       # migrations itself — fresh schema per run, no seed state.
+      # Playwright E2E tests (Category=E2E) require a running client+API and
+      # browser binaries and are executed separately against a live environment.
       - name: Test
-        run: dotnet test PocketMoney.slnx -c Release --no-build --nologo
+        run: dotnet test PocketMoney.slnx -c Release --no-build --nologo --filter "Category!=E2E"
 
   client:
     name: Client publish

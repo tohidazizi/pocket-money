@@ -9,9 +9,9 @@
    the store is empty. *@
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="py-6">
-    <div style="text-align:center">
+    <div class="pm-centered">
         <MudText Typo="Typo.h3">Who's logging in?</MudText>
-        <MudText Typo="Typo.body2" Style="color:var(--on-surface-variant)">Pick your name, then enter your PIN.</MudText>
+        <MudText Typo="Typo.body2" Class="pm-muted">Pick your name, then enter your PIN.</MudText>
     </div>
 
     @if (_entries.Count == 0)
@@ -20,10 +20,10 @@
     }
     else
     {
-        <MudPaper Elevation="1" Class="pa-2 mt-4" Style="background:var(--surface)">
+        <MudPaper Elevation="1" Class="pa-2 mt-4 pm-surface-paper">
             @foreach (var (accountId, entry) in _entries)
             {
-                <div class="pm-timeline-row" style="cursor:@(entry.IsLocked ? "default" : "pointer")"
+                <div class="pm-timeline-row @(entry.IsLocked ? "pm-cursor-default" : "pm-cursor-pointer")"
                      @onclick="() => PickChild(accountId, entry)">
                     <MudAvatar Color="Color.Secondary" Size="Size.Medium">
                         @entry.Name[..1].ToUpperInvariant()
@@ -43,7 +43,7 @@
             }
         </MudPaper>
 
-        <div style="text-align:center" class="mt-2">
+        <div class="mt-2 pm-centered">
             <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small" OnClick="ClearAllAsync">
                 Clear entire list
             </MudButton>

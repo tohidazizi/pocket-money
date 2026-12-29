@@ -24,6 +24,7 @@ public static class ErrorCodes
     public const string InvitationInvalid = "invitation_invalid";
     public const string InvitationExpired = "invitation_expired";
     public const string NegativeBalance = "negative_balance_not_acceptable";
+    public const string EmailNotVerified = "email_not_verified";
 }
 
 /// <summary>

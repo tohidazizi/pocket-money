@@ -1,16 +1,18 @@
 @* Parent inactivity-lock modal (FR-P6, UI Spec §4): the ONLY purpose of the
    Parent Lock PIN. Unlocks the idle-locked parent surface; verified against
    the stored hash via PUT /parents/me/pin (set-to-self — V1 has no dedicated
-   verify endpoint). *@
+   verify endpoint). Includes a Sign out escape hatch (C3) when the parent
+   forgot their PIN or has not configured one yet. *@
 @inject AppState State
 @inject PocketMoneyApiClient Api
+@inject NavigationManager Nav
 @inject ISnackbar Snackbar
 
-<div class="pm-idle-overlay">
+<div class="pm-idle-overlay" role="dialog" aria-modal="true" aria-label="Parent Locked">
     <div class="pm-idle-card">
-        <span class="material-symbols-outlined" style="font-size:40px; color:var(--primary)">lock</span>
+        <span class="material-symbols-outlined pm-icon-idle-lock">lock</span>
         <MudText Typo="Typo.h4" Class="mt-2">Parent Locked</MudText>
-        <MudText Typo="Typo.body2" Style="color:var(--on-surface-variant)">
+        <MudText Typo="Typo.body2" Class="pm-muted">
             You've been inactive for a while. Enter your Parent PIN to continue.
         </MudText>
 
@@ -22,6 +24,12 @@
         {
             <MudText Typo="Typo.caption" Color="Color.Error" Class="mt-3">@_error</MudText>
         }
+
+        <div class="mt-3">
+            <MudButton Variant="Variant.Text" Color="Color.Secondary" OnClick="SignOutAsync" Disabled="@_busy">
+                Sign out
+            </MudButton>
+        </div>
     </div>
 </div>
 
@@ -37,11 +45,11 @@
         try
         {
             var bearer = await State.ParentTokenAsync();
-            if (bearer is null) { await State.LogoutAsync(); return; }
+            if (bearer is null) { await SignOutAsync(); return; }
 
             if (await Api.VerifyParentPinAsync(bearer, pin))
             {
-                State.UnlockParent();
+                await State.UnlockParentAsync();
             }
             else
             {
@@ -53,6 +61,20 @@
         {
             _error = ex.Problem.Display;
             _pin = "";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SignOutAsync()
+    {
+        _busy = true;
+        try
+        {
+            await State.LogoutAsync();
+            Nav.NavigateTo("/");
         }
         finally
         {

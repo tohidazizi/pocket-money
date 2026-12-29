@@ -8,8 +8,8 @@
    Optional ?invite=TOKEN is carried through to acceptance on the dashboard. *@
 
 <MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="py-6">
-    <div style="text-align:center">
-        <span class="material-symbols-outlined" style="font-size:48px; color:var(--primary)">verified_user</span>
+    <div class="pm-centered">
+        <span class="material-symbols-outlined pm-icon-login-parent">verified_user</span>
         <MudText Typo="Typo.h3" Class="mt-2">Parent Login</MudText>
         @if (_inviteToken is not null)
         {
@@ -36,7 +36,7 @@
                    OnClick="SignInEmailAsync" Disabled="@_busy">Sign in</MudButton>
         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Large" FullWidth="true"
                    OnClick="SignInGoogleAsync" Disabled="@_busy">
-            <span class="material-symbols-outlined mr-2" style="color:#ea4335">g_translate</span>
+            <span class="material-symbols-outlined mr-2 pm-icon-google">g_translate</span>
             Continue with Google
         </MudButton>
         <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="GoLanding">Back</MudButton>

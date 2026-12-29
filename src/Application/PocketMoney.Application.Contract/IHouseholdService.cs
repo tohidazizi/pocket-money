@@ -13,16 +13,29 @@ public interface IHouseholdService
     /// <summary>
     /// GET /household payload with Auto-Registration (SDS §7.1.2):
     /// unknown UID + no matching invitation → new household (owner);
-    /// unknown UID + pending invitation for the verified email → joined.
-    /// Always succeeds for a valid Firebase token.
+    /// unknown UID + pending invitation for the VERIFIED email → joined;
+    /// unknown UID + pending invitation but email NOT verified →
+    /// <see cref="GetHouseholdResult.EmailNotVerified"/>, nothing created (C1).
     /// </summary>
-    Task<HouseholdResponse> GetOrCreateAsync(string firebaseUid, string? email, string ipAddress, CancellationToken ct = default);
+    Task<GetHouseholdResult> GetOrCreateAsync(string firebaseUid, string? email, bool emailVerified, string ipAddress, CancellationToken ct = default);
 
     Task<UpdateSettingsResult> UpdateSettingsAsync(string firebaseUid, string? displayName, string? defaultCurrencyKey, string ipAddress, CancellationToken ct = default);
 
     Task<DeleteHouseholdResult> DeleteAsync(string firebaseUid, string ipAddress, CancellationToken ct = default);
 
     Task<SetParentPinResult> SetMyPinAsync(string firebaseUid, string? currentPin, string? newPin, string ipAddress, CancellationToken ct = default);
+}
+
+/// <summary>GET /household outcomes (API Spec §3.2, code review v01.1.0 C1).</summary>
+public abstract record GetHouseholdResult
+{
+    public sealed record Ok(HouseholdResponse Household) : GetHouseholdResult;
+
+    /// <summary>
+    /// 403 email_not_verified — the caller's email matches a pending
+    /// invitation but Firebase has not verified it. No household is created.
+    /// </summary>
+    public sealed record EmailNotVerified : GetHouseholdResult;
 }
 
 /// <summary>PUT /household/settings outcomes (API Spec §3.3).</summary>

@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using PocketMoney.Domain.Entities;
-using PocketMoney.Global;
 using PocketMoney.Persistence.Data;
 using Xunit;
 
@@ -71,32 +69,4 @@ public sealed class DatabaseFixture : IAsyncLifetime
     public PocketMoneyDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<PocketMoneyDbContext>()
             .UseNpgsql(GetConnectionString()).UseSnakeCaseNamingConvention().Options);
-
-    /// <summary>Seeds a child with a known PIN hash for login tests.</summary>
-    public async Task<Child> SeedChildAsync(string pin, string? accountId = null, string displayName = "Mia")
-    {
-        await using var db = CreateContext();
-        var household = new Household { DisplayName = "Test Home" };
-        var parent = new Parent
-        {
-            Id = Guid.NewGuid().ToString("D"),
-            Email = "parent@test.local",
-        };
-        var child = new Child
-        {
-            AccountId = accountId ?? PocketMoney.Application.Base31Generator.GenerateAccountId(),
-            DisplayName = displayName,
-            PinHash = PocketMoney.Application.PinHasher.Hash(pin),
-            CurrencyKey = CurrencyType.PointKey,
-        };
-        parent.HouseholdId = household.Id;
-        child.HouseholdId = household.Id;
-        child.CreatorId = parent.Id;
-
-        db.Households.Add(household);
-        db.Parents.Add(parent);
-        db.Children.Add(child);
-        await db.SaveChangesAsync();
-        return child;
-    }
 }

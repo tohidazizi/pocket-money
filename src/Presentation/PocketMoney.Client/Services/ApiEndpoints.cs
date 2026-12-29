@@ -1,14 +1,15 @@
 using System.Text.Json;
+using PocketMoney.Global;
 
 namespace PocketMoney.Client.Services;
 
 /// <summary>
-/// Runtime configuration: API base URL. In dev the client (5117) and API
-/// (5199) are separate origins — CORS on the API permits the client.
-/// Production resolution: <c>pm-config.json</c> is served next to the client
-/// bundle and can be rewritten per environment without rebuilding the WASM
-/// binary. On any failure we fall back to <see cref="DefaultBase"/> so a
-/// missing config never breaks local development.
+/// Runtime configuration: API base URL and optional ops/test overrides. In dev
+/// the client (5117) and API (5199) are separate origins — CORS on the API
+/// permits the client. Production resolution: <c>pm-config.json</c> is served
+/// next to the client bundle and can be rewritten per environment without
+/// rebuilding the WASM binary. On any failure we fall back to
+/// <see cref="DefaultBase"/> so a missing config never breaks local development.
 /// </summary>
 public sealed class ApiEndpoints
 {
@@ -17,12 +18,25 @@ public sealed class ApiEndpoints
 
     public string BaseUrl { get; }
 
+    /// <summary>
+    /// Parent inactivity lock timeout in milliseconds (FR-P6, C3). Defaults to
+    /// <see cref="Constants.ParentInactivityLockMs"/> (5 minutes); overridable
+    /// via <c>parentIdleTimeoutSeconds</c> in <c>pm-config.json</c> for ops/E2E.
+    /// </summary>
+    public int ParentIdleTimeoutMs { get; }
+
     public ApiEndpoints()
+        : this(DefaultBase)
     {
-        BaseUrl = DefaultBase;
     }
 
-    public ApiEndpoints(string baseUrl) => BaseUrl = baseUrl.TrimEnd('/');
+    public ApiEndpoints(string baseUrl, int? parentIdleTimeoutMs = null)
+    {
+        BaseUrl = (string.IsNullOrWhiteSpace(baseUrl) ? DefaultBase : baseUrl).TrimEnd('/');
+        ParentIdleTimeoutMs = parentIdleTimeoutMs is > 0
+            ? parentIdleTimeoutMs.Value
+            : Constants.ParentInactivityLockMs;
+    }
 
     public string V1 => $"{BaseUrl}/api/v1";
     public string ChildLogin => $"{V1}/auth/child/login";
@@ -47,9 +61,12 @@ public sealed class ApiEndpoints
                 {
                     PropertyNameCaseInsensitive = true,
                 });
-                if (!string.IsNullOrWhiteSpace(config?.ApiBase))
+                if (config is not null)
                 {
-                    return new ApiEndpoints(config.ApiBase);
+                    int? timeoutMs = config.ParentIdleTimeoutSeconds is > 0
+                        ? checked(config.ParentIdleTimeoutSeconds.Value * 1000)
+                        : null;
+                    return new ApiEndpoints(config.ApiBase ?? DefaultBase, timeoutMs);
                 }
             }
         }
@@ -61,5 +78,5 @@ public sealed class ApiEndpoints
         return new ApiEndpoints(DefaultBase);
     }
 
-    private sealed record PmConfig(string? ApiBase);
+    private sealed record PmConfig(string? ApiBase, int? ParentIdleTimeoutSeconds);
 }

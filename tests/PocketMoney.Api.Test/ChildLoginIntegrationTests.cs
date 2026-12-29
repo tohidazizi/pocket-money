@@ -189,6 +189,70 @@ public class ChildLoginIntegrationTests
             .Which.BannedUntil.Should().Be(time.GetUtcNow().AddDays(Constants.IpBan.FirstBanDays));
     }
 
+    [Fact]
+    public async Task Manual_parent_lock_is_not_downgraded_by_failed_login_attempts()
+    {
+        var client = NewClient();
+        var child = await _fixture.SeedChildAsync("1234");
+
+        // Parent locks manually: LockedUntil = MaxValue, counter stays 0.
+        await using (var setupDb = _fixture.CreateContext())
+        {
+            var entity = await setupDb.Children.SingleAsync(c => c.Id == child.Id);
+            entity.LockedUntil = DateTimeOffset.MaxValue;
+            entity.UnsuccessfulLoginAttempts = 0;
+            await setupDb.SaveChangesAsync();
+        }
+
+        var time = new FakeTimeProvider();
+        var service = CreateService(time);
+
+        // 3 failures reach tier 1 (5 min); 6 reach tier 2 (15 min) — neither may downgrade MaxValue (C2).
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout * 2; i++)
+        {
+            var attempt = await service.LoginAsync(child.AccountId, "0000", client);
+            attempt.Should().BeOfType<ChildLoginResult.PermanentlyLocked>();
+        }
+
+        // Advance well past the 15-minute timed tier and try the CORRECT PIN.
+        time.Advance(TimeSpan.FromMinutes(Constants.Lockout.SecondLockoutMinutes + 10));
+        var afterWait = await service.LoginAsync(child.AccountId, "1234", client);
+        afterWait.Should().BeOfType<ChildLoginResult.PermanentlyLocked>();
+
+        await using var verifyDb = _fixture.CreateContext();
+        var reloaded = await verifyDb.Children.SingleAsync(c => c.Id == child.Id);
+        reloaded.IsPermanentlyLocked.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Saturated_failure_counter_does_not_wrap_or_downgrade_permanent_lock()
+    {
+        var child = await _fixture.SeedChildAsync("1234");
+
+        await using (var setupDb = _fixture.CreateContext())
+        {
+            var entity = await setupDb.Children.SingleAsync(c => c.Id == child.Id);
+            entity.LockedUntil = DateTimeOffset.MaxValue;
+            entity.UnsuccessfulLoginAttempts = byte.MaxValue - 1;
+            await setupDb.SaveChangesAsync();
+        }
+
+        var time = new FakeTimeProvider();
+        var service = CreateService(time);
+
+        // Distinct IPs avoid tripping the per-IP ban while crossing byte.MaxValue.
+        for (var i = 0; i < 6; i++)
+        {
+            var res = await service.LoginAsync(child.AccountId, "0000", NewClient());
+            res.Should().BeOfType<ChildLoginResult.PermanentlyLocked>();
+        }
+
+        await using var verifyDb = _fixture.CreateContext();
+        var reloaded = await verifyDb.Children.SingleAsync(c => c.Id == child.Id);
+        reloaded.UnsuccessfulLoginAttempts.Should().Be(byte.MaxValue);
+        reloaded.IsPermanentlyLocked.Should().BeTrue();
+    }
+
     private sealed class StubTokenIssuer : IChildTokenIssuer
     {
         public ChildToken Issue(Guid childId, Guid householdId, Guid securityStamp) =>

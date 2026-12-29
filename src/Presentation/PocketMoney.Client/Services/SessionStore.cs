@@ -12,9 +12,12 @@ namespace PocketMoney.Client.Services;
 public sealed class SessionStore
 {
     private readonly IJSRuntime _js;
+    private readonly ILogger<SessionStore> _logger;
     private const string Key = "pm_session";
+    public const string ParentLockedKey = "pm_parent_locked";
 
-    public SessionStore(IJSRuntime js) => _js = js;
+    public SessionStore(IJSRuntime js, ILogger<SessionStore> logger)
+        => (_js, _logger) = (js, logger);
 
     public sealed record Session(string Role, string Token)
     {
@@ -24,69 +27,106 @@ public sealed class SessionStore
 
     public async Task<Session?> GetAsync()
     {
-        var raw = await _js.InvokeAsync<string?>(
-            "pmInterop.getItem", Key);
+        _logger.LogDebug("Retrieving session from localStorage");
+
+        string? raw;
+
+        try
+        {
+            raw = await _js.InvokeAsync<string?>("pmInterop.getItem", Key);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to retrieve session from localStorage");
+            return null;
+        }
+
         if (string.IsNullOrEmpty(raw)) return null;
-        try { return JsonSerializer.Deserialize<Session>(raw); }
-        catch { return null; }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Session>(raw);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to deserialize session from localStorage: {Raw}", raw);
+            return null;
+        }
     }
 
     public async Task SetParentAsync(string firebaseIdToken)
     {
-        // Child login clears any stored child session by replacement;
-        // parent login additionally clears the child session (UI Spec §3.4).
-        await _js.InvokeVoidAsync("pmInterop.setItem", Key,
-            JsonSerializer.Serialize(new Session(Session.RoleParent, firebaseIdToken)));
+        try
+        {
+            // Child login clears any stored child session by replacement;
+            // parent login additionally clears the child session (UI Spec §3.4).
+            await _js.InvokeVoidAsync("pmInterop.setItem", Key,
+                JsonSerializer.Serialize(new Session(Session.RoleParent, firebaseIdToken)));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to store parent session in localStorage");
+        }
     }
 
     public async Task SetChildAsync(string childToken)
     {
-        await _js.InvokeVoidAsync("pmInterop.setItem", Key,
-            JsonSerializer.Serialize(new Session(Session.RoleChild, childToken)));
+        try
+        {
+            await _js.InvokeVoidAsync("pmInterop.setItem", Key,
+                JsonSerializer.Serialize(new Session(Session.RoleChild, childToken)));
+            await _js.InvokeVoidAsync("pmInterop.removeItem", ParentLockedKey);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to store child session in localStorage");
+        }
     }
 
-    public async Task ClearAsync() =>
-        await _js.InvokeVoidAsync("pmInterop.removeItem", Key);
-}
-
-/// <summary>
-/// ChildrenHistory Storage (UI Spec §3.1): localStorage map
-/// <c>{ AccountID: { name, lockedUntil } }</c> of previously logged-in
-/// children. Lock state is cached from 423 login responses (§3.1
-/// clarification — no other lock-state source exists). A convenience list —
-/// retained across parent sessions (§3.4).
-/// </summary>
-public sealed class ChildrenHistoryStore
-{
-    private readonly IJSRuntime _js;
-
-    public ChildrenHistoryStore(IJSRuntime js) => _js = js;
-
-    public sealed record Entry(
-        [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
-        [property: System.Text.Json.Serialization.JsonPropertyName("lockedUntil")] string? LockedUntil)
+    public async Task ClearAsync()
     {
-        /// <summary>"permanent" or a parseable ISO timestamp (already-pruned if expired).</summary>
-        public bool IsLocked =>
-            LockedUntil == "permanent"
-            || (LockedUntil is not null && DateTimeOffset.TryParse(LockedUntil, out _));
-        public bool IsPermanent => LockedUntil == "permanent";
+        try
+        {
+            await _js.InvokeVoidAsync("pmInterop.removeItem", Key);
+            await _js.InvokeVoidAsync("pmInterop.removeItem", ParentLockedKey);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to clear session from localStorage");
+        }
     }
 
-    /// <summary>Entries in stored order (insertion order preserved by JS objects).</summary>
-    public async Task<Dictionary<string, Entry>> GetAsync() =>
-        await _js.InvokeAsync<Dictionary<string, Entry>>("pmInterop.getChildrenHistory");
+    /// <summary>
+    /// Reads the persisted parent idle-lock flag (<c>pm_parent_locked</c>, C3)
+    /// so navigating to <c>/</c> or reloading cannot bypass an active lock.
+    /// </summary>
+    public async Task<bool> GetParentLockedAsync()
+    {
+        try
+        {
+            var raw = await _js.InvokeAsync<string?>("pmInterop.getItem", ParentLockedKey);
+            return string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read parent lock state from localStorage");
+            return false;
+        }
+    }
 
-    public async Task UpsertAsync(string accountId, string displayName, string? lockedUntil = null) =>
-        await _js.InvokeVoidAsync("pmInterop.upsertChildrenHistory", accountId, displayName, lockedUntil);
-
-    /// <summary>Caches lock state after a 423 login attempt (UI Spec §3.1).</summary>
-    public async Task SetLockedAsync(string accountId, string lockedUntil) =>
-        await _js.InvokeVoidAsync("pmInterop.setChildLocked", accountId, lockedUntil);
-
-    public async Task RemoveAsync(string accountId) =>
-        await _js.InvokeVoidAsync("pmInterop.removeChildFromHistory", accountId);
-
-    public async Task ClearAsync() =>
-        await _js.InvokeVoidAsync("pmInterop.clearChildrenHistory");
+    /// <summary>Persists or clears the parent idle-lock flag (<c>pm_parent_locked</c>, C3).</summary>
+    public async Task SetParentLockedAsync(bool locked)
+    {
+        try
+        {
+            if (locked)
+                await _js.InvokeVoidAsync("pmInterop.setItem", ParentLockedKey, "true");
+            else
+                await _js.InvokeVoidAsync("pmInterop.removeItem", ParentLockedKey);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist parent lock state in localStorage");
+        }
+    }
 }

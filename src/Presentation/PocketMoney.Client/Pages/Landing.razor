@@ -3,15 +3,16 @@
 @inject NavigationManager Nav
 @inject ChildrenHistoryStore History
 @inject SessionStore Sessions
+@layout BaseLayout
 
 @* Landing page (UI Spec §7.1): "I'm a Kid" / "I'm a Parent".
    Boot logic: valid child token → dashboard; no token + history → chooser. *@
 
-<MudContainer MaxWidth="MaxWidth.Small" Class="py-8" Style="min-height:80vh; display:flex; align-items:center;">
-    <div style="text-align:center; width:100%;">
-        <span class="material-symbols-outlined" style="font-size:64px; color:var(--primary)">savings</span>
+<MudContainer MaxWidth="MaxWidth.Small" Class="py-8 pm-landing-container">
+    <div class="pm-full-width-centered">
+        <span class="material-symbols-outlined pm-icon-landing">savings</span>
         <MudText Typo="Typo.h2" Class="mt-2">Pocket Money</MudText>
-        <MudText Typo="Typo.body1" Style="color:var(--on-surface-variant)">
+        <MudText Typo="Typo.body1" Class="pm-muted">
             Your family's allowance ledger.
         </MudText>
 

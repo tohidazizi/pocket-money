@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <POCKETMONEY_E2E_HEADLESS>false</POCKETMONEY_E2E_HEADLESS>
+      <POCKETMONEY_E2E_BASE_URL>http://localhost:5117</POCKETMONEY_E2E_BASE_URL>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

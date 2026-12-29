@@ -9,14 +9,14 @@
    child was selected from the ChildrenHistory page. *@
 
 <MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="py-6">
-    <div style="text-align:center">
-        <span class="material-symbols-outlined" style="font-size:48px; color:var(--secondary)">child_care</span>
+    <div class="pm-centered">
+        <span class="material-symbols-outlined pm-icon-login-child">child_care</span>
         <MudText Typo="Typo.h3" Class="mt-2">
             @(PinOnly ? $"Hi {ChildName}!" : "Kid Login")
         </MudText>
         @if (!PinOnly)
         {
-            <MudText Typo="Typo.body2" Style="color:var(--on-surface-variant)">
+            <MudText Typo="Typo.body2" Class="pm-muted">
                 Enter your Account ID and PIN.
             </MudText>
         }
@@ -38,7 +38,7 @@
         <MudAlert Severity="Severity.Error" Class="mt-4" Dense="true">@_error</MudAlert>
     }
 
-    <div class="mt-4" style="text-align:center">
+    <div class="mt-4 pm-centered">
         <MudButton Variant="Variant.Text" Color="Color.Secondary" OnClick="BackAsync">Back</MudButton>
     </div>
 </MudContainer>

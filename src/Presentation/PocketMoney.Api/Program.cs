@@ -40,6 +40,9 @@ builder.Services.AddScoped<ITransactionService, TransactionService>();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ILedgerPushService, SignalRLedgerPushService>();
 
+// --- Non-Production Test Auth (fail-closed & fail-fast in Production) ---
+var testAuth = TestAuthOptions.Resolve(builder.Configuration, builder.Environment);
+
 // --- Authentication: two bearer schemes (API Spec §1.2) ---
 // Firebase scheme = parent JWTs (public JWKS verification, projectId only).
 // Child scheme  = custom 365-day symmetric JWTs (SDS §3.2).
@@ -48,7 +51,7 @@ var jwtKey = builder.Configuration["Jwt:Key"]
     ?? throw new InvalidOperationException("Missing configuration 'Jwt:Key' (SDS §1.4).");
 builder.Services
     .AddAuthentication(FirebaseAuthDefaults.Scheme)
-    .AddFirebaseAuthentication(builder.Configuration)
+    .AddFirebaseAuthentication(builder.Configuration, testAuth)
     .AddJwtBearer(ChildAuthDefaults.Scheme, options =>
     {
         options.MapInboundClaims = false;
@@ -115,8 +118,7 @@ var clientOrigins = builder.Configuration.GetSection("Client:AllowedOrigins").Ge
 builder.Services.AddCors(options => options.AddPolicy("client", policy =>
     policy.WithOrigins(clientOrigins)
         .AllowAnyHeader()
-        .AllowAnyMethod()
-        .WithHeaders("Authorization")));
+        .AllowAnyMethod()));
 
 var app = builder.Build();
 
@@ -156,6 +158,10 @@ api.MapChildLogin();
 api.MapHousehold();
 api.MapChildMe();
 api.MapTransactions();
+if (testAuth.IsActive)
+{
+    api.MapTestAuth(testAuth, app.Environment);
+}
 
 // --- Real-time ledger hub (SDS §7.2) ---
 // Accepts BOTH bearer schemes: parents (Firebase) and children (own JWTs).

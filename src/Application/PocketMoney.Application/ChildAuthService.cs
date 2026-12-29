@@ -155,23 +155,38 @@ public sealed class ChildAuthService : IChildAuthService
 
         // 3. Child-specific lockout ladder (NFR-4): 3 → 5 min, 6 → 15 min, 9 → permanent
         if (child is not null)
-        {
-            child.UnsuccessfulLoginAttempts++;
-
-            if (child.UnsuccessfulLoginAttempts >= Constants.Lockout.PermanentLockThreshold)
-            {
-                child.LockedUntil = DateTimeOffset.MaxValue;
-            }
-            else if (child.UnsuccessfulLoginAttempts == Constants.Lockout.MaxFailedAttemptsPerLockout * 2)
-            {
-                child.LockedUntil = now.AddMinutes(Constants.Lockout.SecondLockoutMinutes);
-            }
-            else if (child.UnsuccessfulLoginAttempts == Constants.Lockout.MaxFailedAttemptsPerLockout)
-            {
-                child.LockedUntil = now.AddMinutes(Constants.Lockout.FirstLockoutMinutes);
-            }
-        }
+            ApplyLockoutLadder(child, now);
 
         await _db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Advances the child lockout ladder by one failure.
+    ///
+    /// C2 (code review v01.1.0) invariants:
+    /// * The ladder only ever EXTENDS a lock — it never shortens one. A
+    ///   parent's manual lock (LockedUntil = MaxValue, counter untouched)
+    ///   or a longer tier already in force is never replaced by a shorter
+    ///   timed tier.
+    /// * The failure counter saturates at <see cref="byte.MaxValue"/>
+    ///   instead of wrapping to 0 (a wrap would replay the 3 → 5 min tier
+    ///   and downgrade a permanent lock).
+    /// </summary>
+    internal static void ApplyLockoutLadder(Child child, DateTimeOffset now)
+    {
+        if (child.UnsuccessfulLoginAttempts < byte.MaxValue)
+            child.UnsuccessfulLoginAttempts++;
+
+        var failures = child.UnsuccessfulLoginAttempts;
+        DateTimeOffset? tier = failures switch
+        {
+            >= Constants.Lockout.PermanentLockThreshold => DateTimeOffset.MaxValue,
+            Constants.Lockout.MaxFailedAttemptsPerLockout * 2 => now.AddMinutes(Constants.Lockout.SecondLockoutMinutes),
+            Constants.Lockout.MaxFailedAttemptsPerLockout => now.AddMinutes(Constants.Lockout.FirstLockoutMinutes),
+            _ => null,
+        };
+
+        if (tier is { } newLockedUntil && (child.LockedUntil is not { } current || newLockedUntil > current))
+            child.LockedUntil = newLockedUntil;
     }
 }

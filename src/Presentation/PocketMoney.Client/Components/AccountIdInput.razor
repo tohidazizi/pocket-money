@@ -3,7 +3,7 @@
     @for (var i = 0; i < 5; i++)
     {
         var idx = i;
-        <input id="aid-@idx" maxlength="1" value="@(_chars[idx].ToString())"
+        <input id="aid-@idx" maxlength="1" value="@(_chars[idx] == '\0' ? string.Empty : _chars[idx].ToString())"
                @oninput="e => HandleInput(idx, e)"
                @onkeydown="e => OnKeyDown(idx, e)"
                aria-label="@AidLabel(idx)"
@@ -13,11 +13,12 @@
 
 @code {
     private readonly char[] _chars = new char[5];
+    [Inject] private Microsoft.JSInterop.IJSRuntime? JS { get; set; }
 
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public EventCallback<string> OnChanged { get; set; }
 
-    public string Value => new string(_chars).TrimEnd('\0').ToUpperInvariant();
+    public string Value => new string(_chars.Where(c => c != '\0').ToArray()).ToUpperInvariant();
     public bool IsComplete => _chars.All(c => c != '\0');
 
     private static string AidLabel(int idx) => $"Account ID character {idx + 1}";
@@ -54,10 +55,18 @@
             await FocusBox(idx - 1);
     }
 
-    private Task FocusBox(int idx) =>
-        JS is not null
-            ? JS.InvokeVoidAsync("pmInterop.focusElement", $"aid-{idx}").AsTask()
-            : Task.CompletedTask;
-
-    [Inject] private Microsoft.JSInterop.IJSRuntime? JS { get; set; }
+    private async Task FocusBox(int idx)
+    {
+        try
+        {
+            if (JS is not null)
+            {
+                await JS.InvokeVoidAsync("pmInterop.focusElement", $"aid-{idx}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to focus box {idx}: {ex.Message}");
+        }
+    }
 }

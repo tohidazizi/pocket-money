@@ -18,7 +18,7 @@ else if (_items.Count == 0)
 else
 {
     <div id="@_scrollId">
-        <MudPaper Elevation="1" Class="pa-4" Style="background: var(--surface)">
+        <MudPaper Elevation="1" Class="pa-4 pm-surface-paper">
             @foreach (var row in _items)
             {
                 <div class="pm-timeline-row">
@@ -70,7 +70,14 @@ else
         {
             await LoadPageAsync(null);
             _self = DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("pmInterop.watchScroll", _self, _scrollId, 400);
+            try
+            {
+                await JS.InvokeVoidAsync("pmInterop.watchScroll", _self, _scrollId, 400);
+            }
+            catch
+            {
+                // TODO: log exception.
+            }
         }
     }
 

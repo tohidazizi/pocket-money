@@ -8,10 +8,10 @@ namespace PocketMoney.Client.Test.E2E;
 /// - Landing shows "I'm a Kid" and "I'm a Parent" buttons
 /// - Clicking "I'm a Parent" navigates to /login/parent
 /// - Clicking "I'm a Kid" navigates to /login/child
-/// - Boot redirect: valid child token → /child, valid parent token → /parent
-/// - No token + ChildrenHistory → /children-history
+/// - Boot redirect: valid parent session → /parent, valid child session → /child
 /// </summary>
 [Collection("Playwright")]
+[Trait("Category", "E2E")]
 public class LandingPageTests
 {
     private readonly PlaywrightFixture _pw;
@@ -22,10 +22,9 @@ public class LandingPageTests
     public async Task LandingPage_ShowsNavigationButtons()
     {
         await using var ctx = await _pw.NewContextAsync();
-        var page = await ctx.NewPageAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
 
-        await page.GotoAsync(_pw.BaseUrl, new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
-        await page.WaitForTimeoutAsync(5000);
+        await _pw.GotoAsync(page, "/");
 
         var bodyText = await page.InnerTextAsync("body");
         bodyText.Should().Contain("I'm a Kid", "landing page must show kid button");
@@ -37,13 +36,11 @@ public class LandingPageTests
     public async Task LandingPage_ParentButton_NavigatesToLogin()
     {
         await using var ctx = await _pw.NewContextAsync();
-        var page = await ctx.NewPageAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
 
-        await page.GotoAsync(_pw.BaseUrl, new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
-        await page.WaitForTimeoutAsync(5000);
-
-        await page.ClickAsync("text=I'm a Parent");
-        await page.WaitForTimeoutAsync(3000);
+        await _pw.GotoAsync(page, "/");
+        await page.Locator("button:has-text(\"I'm a Parent\")").ClickAsync();
+        await page.WaitForURLAsync("**/login/parent", new() { Timeout = 15000 });
 
         page.Url.Should().Contain("/login/parent", "'I'm a Parent' button must navigate to parent login");
     }
@@ -52,42 +49,48 @@ public class LandingPageTests
     public async Task LandingPage_KidButton_NavigatesToChildLogin()
     {
         await using var ctx = await _pw.NewContextAsync();
-        var page = await ctx.NewPageAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
 
-        await page.GotoAsync(_pw.BaseUrl, new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
-        await page.WaitForTimeoutAsync(5000);
-
-        await page.ClickAsync("text=I'm a Kid");
-        await page.WaitForTimeoutAsync(3000);
+        await _pw.GotoAsync(page, "/");
+        await page.Locator("button:has-text(\"I'm a Kid\")").ClickAsync();
+        await page.WaitForURLAsync("**/login/child", new() { Timeout = 15000 });
 
         page.Url.Should().Contain("/login/child", "'I'm a Kid' button must navigate to child login");
     }
 
-    [Fact(DisplayName = "L4: Parent landing redirects to dashboard when authenticated")]
-    public async Task LandingPage_WithParentToken_RedirectsToDashboard()
+    [Fact(DisplayName = "L4: Parent landing auto-redirects to /parent when authenticated")]
+    public async Task LandingPage_WithParentSession_RedirectsToDashboard()
     {
-        if (!FirebaseAuthHelper.IsAuthAvailable()) return; // needs PM_TEST_PASSWORD
+        await using var session = await _pw.NewSignedInParentPageAsync();
 
-        var page = await _pw.NewAuthenticatedParentPageAsync();
+        await _pw.GotoAsync(session.Page, "/");
+        await session.Page.WaitForURLAsync("**/parent", new() { Timeout = 15000 });
 
-        await page.GotoAsync(_pw.BaseUrl, new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
-        await page.WaitForTimeoutAsync(5000);
-
-        // Should have auto-redirected to /parent
-        page.Url.Should().Contain("/parent",
-            "landing page must redirect authenticated parent to dashboard");
+        session.Page.Url.Should().Contain("/parent",
+            "landing page must redirect an authenticated parent to the dashboard");
     }
 
-    [Fact(DisplayName = "L5: Landing shows Pocket Money title and icon")]
-    public async Task LandingPage_HasTitleAndIcon()
+    [Fact(DisplayName = "L5: Landing shows Pocket Money title")]
+    public async Task LandingPage_HasTitle()
     {
         await using var ctx = await _pw.NewContextAsync();
-        var page = await ctx.NewPageAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
 
-        await page.GotoAsync(_pw.BaseUrl, new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 30000 });
-        await page.WaitForTimeoutAsync(5000);
+        await _pw.GotoAsync(page, "/");
 
         var title = await page.TitleAsync();
         title.Should().Be("Pocket Money");
+    }
+
+    [Fact(DisplayName = "L6: Child landing auto-redirects to /child when authenticated")]
+    public async Task LandingPage_WithChildSession_RedirectsToChildDashboard()
+    {
+        await using var session = await _pw.NewSignedInChildPageAsync();
+
+        await _pw.GotoAsync(session.Page, "/");
+        await session.Page.WaitForURLAsync("**/child", new() { Timeout = 15000 });
+
+        session.Page.Url.Should().Contain("/child",
+            "landing page must redirect an authenticated child to the child dashboard");
     }
 }

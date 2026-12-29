@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PocketMoney.Application;
 using PocketMoney.Application.Contract;
-using PocketMoney.Application.Model.Households;
 using PocketMoney.Global;
 using Xunit;
 
@@ -33,7 +32,7 @@ public class HouseholdIntegrationTests
         $"10.{Random.Shared.Next(1, 254)}.{Random.Shared.Next(1, 254)}.{Random.Shared.Next(1, 254)}";
 
     // ------------------------------------------------------------------
-    // Auto-Registration (SDS §7.1.2)
+    // Auto-Registration (SDS §7.1.2, C1)
     // ------------------------------------------------------------------
 
     [Fact]
@@ -42,7 +41,8 @@ public class HouseholdIntegrationTests
         var uid = Guid.NewGuid().ToString("D");
         var service = CreateService(_fixture);
 
-        var response = await service.GetOrCreateAsync(uid, "new@test.local", UniqueIp());
+        var result = await service.GetOrCreateAsync(uid, "new@test.local", emailVerified: true, UniqueIp());
+        var response = result.Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
 
         var self = response.Parents.Should().ContainSingle().Subject;
         self.Id.Should().Be(uid);
@@ -61,8 +61,10 @@ public class HouseholdIntegrationTests
         var (household, owner) = await _fixture.SeedHouseholdAsync();
         var service = CreateService(_fixture);
 
-        var first = await service.GetOrCreateAsync(owner.Id, owner.Email, UniqueIp());
-        var second = await service.GetOrCreateAsync(owner.Id, email: null, UniqueIp());
+        var first = (await service.GetOrCreateAsync(owner.Id, owner.Email, emailVerified: true, UniqueIp()))
+            .Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
+        var second = (await service.GetOrCreateAsync(owner.Id, email: null, emailVerified: false, UniqueIp()))
+            .Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
 
         first.Id.Should().Be(household.Id);
         second.Id.Should().Be(household.Id);
@@ -70,7 +72,7 @@ public class HouseholdIntegrationTests
     }
 
     [Fact]
-    public async Task Sign_in_with_pending_invitation_email_joins_inviting_household()
+    public async Task Sign_in_with_verified_pending_invitation_email_joins_inviting_household()
     {
         var (household, owner) = await _fixture.SeedHouseholdAsync();
         var invitedEmail = $"invited-{Guid.NewGuid():N}@test.local";
@@ -78,7 +80,9 @@ public class HouseholdIntegrationTests
         var guestUid = Guid.NewGuid().ToString("D");
         var service = CreateService(_fixture);
 
-        var response = await service.GetOrCreateAsync(guestUid, invitedEmail.ToUpperInvariant(), UniqueIp());
+        var result = await service.GetOrCreateAsync(
+            guestUid, invitedEmail.ToUpperInvariant(), emailVerified: true, UniqueIp());
+        var response = result.Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
 
         response.Id.Should().Be(household.Id);
         response.Parents.Should().HaveCount(2);
@@ -91,6 +95,77 @@ public class HouseholdIntegrationTests
             .Where(a => a.EventType == AuditEventType.ParentJoined && a.ActorId == guestUid)
             .ToListAsync();
         audit.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Sign_in_with_unverified_pending_invitation_email_is_rejected_and_creates_nothing()
+    {
+        var (household, owner) = await _fixture.SeedHouseholdAsync();
+        var invitedEmail = $"invited-unverified-{Guid.NewGuid():N}@test.local";
+        await _fixture.SeedPendingInvitationAsync(household.Id, owner.Id, invitedEmail);
+        var unverifiedUid = Guid.NewGuid().ToString("D");
+        var service = CreateService(_fixture);
+
+        var rejected = await service.GetOrCreateAsync(
+            unverifiedUid, invitedEmail, emailVerified: false, UniqueIp());
+
+        rejected.Should().BeOfType<GetHouseholdResult.EmailNotVerified>(
+            "an unverified email must neither join the inviting household nor create a trap household");
+
+        await using (var db = _fixture.CreateContext())
+        {
+            (await db.Parents.AnyAsync(p => p.Id == unverifiedUid)).Should().BeFalse();
+            var invitation = await db.HouseholdInvitations.SingleAsync(i => i.HouseholdId == household.Id);
+            invitation.IsAccepted.Should().BeFalse();
+        }
+
+        // Once verified, the legitimate invitee joins cleanly.
+        var verified = await CreateService(_fixture).GetOrCreateAsync(
+            unverifiedUid, invitedEmail, emailVerified: true, UniqueIp());
+
+        verified.Should().BeOfType<GetHouseholdResult.Ok>()
+            .Which.Household.Id.Should().Be(household.Id);
+    }
+
+    [Fact]
+    public async Task Sign_in_with_unverified_email_and_no_invitation_creates_own_household()
+    {
+        var uid = Guid.NewGuid().ToString("D");
+        var email = $"solo-{Guid.NewGuid():N}@test.local";
+        var service = CreateService(_fixture);
+
+        var result = await service.GetOrCreateAsync(uid, email, emailVerified: false, UniqueIp());
+
+        result.Should().BeOfType<GetHouseholdResult.Ok>()
+            .Which.Household.Parents.Should().ContainSingle(p => p.Id == uid && p.IsOwner);
+    }
+
+    [Fact]
+    public async Task Sign_in_with_like_wildcard_characters_in_email_does_not_match_other_invitations()
+    {
+        var (household, owner) = await _fixture.SeedHouseholdAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var invitedEmail = $"alice1bob.{tag}@test.local";
+        await _fixture.SeedPendingInvitationAsync(household.Id, owner.Id, invitedEmail);
+
+        // Under ILIKE, '_' matches '1' and '%' matches any prefix.
+        var underscoreUid = Guid.NewGuid().ToString("D");
+        var percentUid = Guid.NewGuid().ToString("D");
+
+        var underscoreResp = (await CreateService(_fixture).GetOrCreateAsync(
+                underscoreUid, $"alice_bob.{tag}@test.local", emailVerified: true, UniqueIp()))
+            .Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
+
+        var percentResp = (await CreateService(_fixture).GetOrCreateAsync(
+                percentUid, $"%.{tag}@test.local", emailVerified: true, UniqueIp()))
+            .Should().BeOfType<GetHouseholdResult.Ok>().Which.Household;
+
+        underscoreResp.Id.Should().NotBe(household.Id, "'_' in caller email must not act as a single-char wildcard");
+        percentResp.Id.Should().NotBe(household.Id, "'%' in caller email must not act as a multi-char wildcard");
+
+        await using var db = _fixture.CreateContext();
+        var invitation = await db.HouseholdInvitations.SingleAsync(i => i.HouseholdId == household.Id);
+        invitation.IsAccepted.Should().BeFalse();
     }
 
     // ------------------------------------------------------------------

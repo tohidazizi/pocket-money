@@ -20,15 +20,26 @@ public sealed class HouseholdService(
     IAuditService audit,
     TimeProvider time) : IHouseholdService
 {
-    public async Task<HouseholdResponse> GetOrCreateAsync(
-        string firebaseUid, string? email, string ipAddress, CancellationToken ct = default)
+    public async Task<GetHouseholdResult> GetOrCreateAsync(
+        string firebaseUid, string? email, bool emailVerified, string ipAddress, CancellationToken ct = default)
     {
         var now = time.GetUtcNow();
         var parent = await db.Parents.FirstOrDefaultAsync(p => p.Id == firebaseUid, ct);
 
         if (parent is null)
         {
-            parent = await AutoRegisterAsync(firebaseUid, email, now, ipAddress, ct);
+            var invitation = await FindPendingInvitationAsync(email, now, ct);
+
+            // C1 (code review v01.1.0): an invitation is a grant of full parent
+            // rights, so it is honoured ONLY for a Firebase-verified email.
+            // An unverified caller whose address matches a pending invitation
+            // is refused WITHOUT creating anything: auto-creating a household
+            // would trap the legitimate invitee forever (one parent, one
+            // household, ever — SDS §2.4).
+            if (invitation is not null && !emailVerified)
+                return new GetHouseholdResult.EmailNotVerified();
+
+            parent = await AutoRegisterAsync(firebaseUid, email, invitation, now, ipAddress, ct);
             try
             {
                 await db.SaveChangesAsync(ct);
@@ -42,35 +53,49 @@ public sealed class HouseholdService(
             }
         }
 
-        return await BuildResponseAsync(parent.HouseholdId, firebaseUid, now, ct);
+        return new GetHouseholdResult.Ok(await BuildResponseAsync(parent.HouseholdId, firebaseUid, now, ct));
+    }
+
+    /// <summary>
+    /// Oldest pending, unexpired invitation addressed to <paramref name="email"/>.
+    /// Exact, case-insensitive equality — never a LIKE/ILIKE pattern, so `_`
+    /// and `%` (legal in email local parts) cannot act as wildcards (C1).
+    /// Invitation emails are stored trimmed + lowercased (InvitationService);
+    /// lower() on the column keeps legacy mixed-case rows matching.
+    /// </summary>
+    private async Task<HouseholdInvitation?> FindPendingInvitationAsync(
+        string? email, DateTimeOffset now, CancellationToken ct)
+    {
+        var normalized = email?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalized))
+            return null;
+
+        return await db.HouseholdInvitations
+            .Where(i => !i.IsAccepted && i.ExpiresAt > now)
+            .Where(i => i.InvitedEmail.ToLower() == normalized)
+            .OrderBy(i => i.CreatedAt)
+            .FirstOrDefaultAsync(ct);
     }
 
     /// <summary>
     /// SDS §7.1.2 Auto-Registration:
     /// first parent → new household (owner); invited parent (verified email
-    /// matches a pending invitation) → joins the inviting household.
+    /// matches a pending invitation — checked by the caller) → joins the
+    /// inviting household while it still has a free parent slot.
     /// </summary>
     private async Task<Parent> AutoRegisterAsync(
-        string firebaseUid, string? email, DateTimeOffset now, string ipAddress, CancellationToken ct)
+        string firebaseUid, string? email, HouseholdInvitation? invitation,
+        DateTimeOffset now, string ipAddress, CancellationToken ct)
     {
         Household? invitedHousehold = null;
 
-        if (!string.IsNullOrWhiteSpace(email))
+        if (invitation is not null)
         {
-            var invitation = await db.HouseholdInvitations
-                .Where(i => !i.IsAccepted && i.ExpiresAt > now)
-                .Where(i => EF.Functions.ILike(i.InvitedEmail, email))
-                .OrderBy(i => i.CreatedAt)
-                .FirstOrDefaultAsync(ct);
-
-            if (invitation is not null)
+            var parentCount = await db.Parents.CountAsync(p => p.HouseholdId == invitation.HouseholdId, ct);
+            if (parentCount < Constants.MaxParentsPerHousehold)
             {
-                var parentCount = await db.Parents.CountAsync(p => p.HouseholdId == invitation.HouseholdId, ct);
-                if (parentCount < Constants.MaxParentsPerHousehold)
-                {
-                    invitation.IsAccepted = true;
-                    invitedHousehold = await db.Households.FirstAsync(h => h.Id == invitation.HouseholdId, ct);
-                }
+                invitation.IsAccepted = true;
+                invitedHousehold = await db.Households.FirstAsync(h => h.Id == invitation.HouseholdId, ct);
             }
         }
 

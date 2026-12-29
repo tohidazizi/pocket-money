@@ -24,7 +24,7 @@ public static class HouseholdEndpoints
     private static string? FirebaseUid(HttpContext http) =>
         http.User.FindFirstValue(FirebaseAuthDefaults.UserIdClaim);
 
-    /// <summary>Verified email (`email`) — present when the account is email/password.</summary>
+    /// <summary>Account email (`email`) — NOT necessarily verified; see <see cref="FirebaseClaims.IsEmailVerified"/>.</summary>
     private static string? FirebaseEmail(HttpContext http) =>
         http.User.FindFirstValue(FirebaseAuthDefaults.EmailClaim);
 
@@ -48,7 +48,19 @@ public static class HouseholdEndpoints
                     title: "Unauthorized", detail: "Token carries no user id.",
                     extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.TokenInvalid });
 
-            return Results.Ok(await households.GetOrCreateAsync(uid, FirebaseEmail(http), ClientIp(http), ct));
+            var result = await households.GetOrCreateAsync(
+                uid, FirebaseEmail(http), FirebaseClaims.IsEmailVerified(http.User), ClientIp(http), ct);
+
+            return result switch
+            {
+                GetHouseholdResult.Ok ok => Results.Ok(ok.Household),
+                GetHouseholdResult.EmailNotVerified => Results.Problem(
+                    statusCode: StatusCodes.Status403Forbidden,
+                    title: "Email not verified",
+                    detail: "You were invited to a household. Verify your email address (check your inbox for the verification link), then sign in again to join it.",
+                    extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.EmailNotVerified }),
+                _ => throw new InvalidOperationException("Unhandled household result."),
+            };
         });
 
         // PUT /household/settings

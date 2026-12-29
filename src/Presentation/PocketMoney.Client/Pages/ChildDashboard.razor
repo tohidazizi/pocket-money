@@ -30,6 +30,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        await State.EnsureRestoredAsync();
         if (State.Current != AppState.SessionKind.Child)
         {
             Nav.NavigateTo("/");

@@ -1,43 +1,37 @@
-﻿@inherits LayoutComponentBase
+﻿@using Microsoft.AspNetCore.Components.Sections
+@inherits LayoutComponentBase
 @inject AppState State
 @inject NavigationManager Nav
 @implements IDisposable
+@layout BaseLayout
 
-<MudLayout>
-    <MudAppBar Elevation="0" Fixed="true">
-        <MudText Typo="Typo.h5" Class="font-weight-bold">Pocket Money</MudText>
-        <MudSpacer />
-        @if (State.Current != AppState.SessionKind.None)
-        {
-            <MudIconButton Icon="@Icons.Material.Outlined.Logout" Color="Color.Default"
-                           OnClick="LogoutAsync" aria-label="Log out" />
-        }
-    </MudAppBar>
+@if (State.Current != AppState.SessionKind.None)
+{
+    <SectionContent SectionName="Authenticated">
+        <MudIconButton Icon="@Icons.Material.Outlined.Logout" Color="Color.Default"
+                       OnClick="LogoutAsync" aria-label="Log out" />
+    </SectionContent>
 
-    @* Navigation rail — ≥768px (UI Spec §2) *@
-    @if (State.Current != AppState.SessionKind.None)
-    {
+    <SectionContent SectionName="NavigationRail">
         <nav class="pm-rail">
+            @* Navigation rail — ≥768px (UI Spec §2) *@
             @RenderNavItems()
         </nav>
-    }
+    </SectionContent>
 
-    <MudMainContent>
-        <main class="pm-main @(State.Current != AppState.SessionKind.None ? "has-shell" : "")">
-            @Body
-        </main>
-    </MudMainContent>
-
-    @* Bottom navigation — <768px (UI Spec §2) *@
-    @if (State.Current != AppState.SessionKind.None)
-    {
+    <SectionContent SectionName="Footer">
+        @* Bottom navigation — <768px (UI Spec §2) *@
         <nav class="pm-bottom-nav">
             @RenderNavItems()
         </nav>
-    }
-</MudLayout>
+    </SectionContent>
+}
 
-@if (State.IsParentLocked)
+<main class="pm-main @(State.Current != AppState.SessionKind.None ? "has-shell" : "")">
+    @Body
+</main>
+
+@if (State.Current == AppState.SessionKind.Parent && State.IsParentLocked)
 {
     <ParentIdleUnlock />
 }
