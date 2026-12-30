@@ -1,11 +1,11 @@
 # Pocket-Money — System Architecture Design (SAD)
 
 > * **Project Name:** Pocket-Money, Virtual Family Allowance & Ledger Web Application
-> * **Version:** 1.0
-> * **Target Release:** V1 Minimal Viable Product (MVP)
-> * **Date:** 13 August 2026
-> * **Document Status:** Approved / Final Baseline
-> * **Companion Docs:** SRS v1.0 (requirements) · SDS v1.0 (source of truth for module-level design)
+> * **Version:** 1.1
+> * **Target Release:** V1.1
+> * **Date:** 30 December 2026
+> * **Document Status:** Approved / Updated Baseline
+> * **Companion Docs:** SRS (requirements) · SDS (source of truth for module-level design)
 
 ## 1. Purpose & Scope
 
@@ -40,11 +40,12 @@ Notes:
 
 ## 3. Logical Architecture
 
-A decoupled SPA + monolithic API, organized in four layers (SDS §1.3):
+A decoupled SPA + monolithic API, organized in four layers plus local orchestration (SDS §1.3):
 
 * **Core** — Domain + Application (+ Application.Model, Application.Contract). All business rules.
-* **Infrastructure** — Persistence (EF Core / PostgreSQL) + Authentication (Firebase adapter).
+* **Infrastructure** — Persistence (EF Core / PostgreSQL) + Authentication (Firebase adapter + strictly non-Production Test Auth).
 * **Presentation** — Api, Client (Blazor WASM), Shared (API↔Client only).
+* **Orchestration** — `.NET Aspire 17` `PocketMoney.AppHost` (local dependency-ordered startup) and `PocketMoney.ServiceDefaults` (OpenTelemetry, health checks, resilience, service discovery).
 * **Cross-layer** — Global: enums, constants, helpers.
 
 Dependency direction: Presentation → Core ← Infrastructure; Global referenced by all.
@@ -110,8 +111,8 @@ Dependency direction: Presentation → Core ← Infrastructure; Global reference
 | Credential | Firebase-managed password / SSO | 5-char Base-31 Account ID + 4-digit PIN |
 | Session token | Firebase ID token | Custom JWT, **365-day** lifetime |
 | Revocation | Firebase sign-out | `SecurityStamp` rotation on PIN reset → stale tokens rejected with 401; logout invalidates locally |
-| Brute-force defense | Firebase-native | Progressive lockout (5 min → 15 min → permanent) + global IP ban ladder |
-| Shared-device guard | 4-digit Parent PIN modal + 5-min inactivity lock (client-side guard; server remains the authorization authority) | n/a |
+| Brute-force defense | Firebase-native + per-parent PIN-verify attempt limiter (5 failures → 5-min cooldown) | Progressive lockout (5 min → 15 min → permanent; active locks never shortened/escalated) + child-login IP ban ladder (with 30-day decay) |
+| Shared-device guard | 4-digit Parent PIN modal verified via `POST /household/parents/me/pin/verify` + persistent 5-min inactivity lock (Sign out escape hatch; server remains authorization authority) | n/a |
 
 ## 6. Key Runtime Flow: Atomic Transaction (FR-P5, NFR-1)
 
@@ -132,7 +133,7 @@ Dependency direction: Presentation → Core ← Infrastructure; Global reference
                                  │  devices refresh instantly)
 ```
 
-Pessimistic row locking inside a DB transaction serializes concurrent writes from two parents and guarantees `remaining_after` accuracy. Timeline queries are served by the composite index `(child_id, created_at DESC, id DESC)` (NFR-3, SDS §2.4/§12).
+Pessimistic row locking inside a DB transaction serializes concurrent writes from two parents and guarantees `remaining_after` accuracy. SignalR `OnBalanceUpdated` broadcasts run best-effort *after* `COMMIT` outside the transaction rollback boundary so push failures never fail a committed ledger write. Timeline queries are served by the composite index `(child_id, created_at DESC, id DESC)` (NFR-3, SDS §2.4/§12).
 
 ## 7. Deployment View
 
@@ -146,7 +147,7 @@ Pessimistic row locking inside a DB transaction serializes concurrent writes fro
         Firebase Auth and SendGrid are external SaaS — nothing to operate.
 ```
 
-MVP runs a single API instance. Scaling note: horizontal scale-out later requires sticky sessions or a SignalR backplane (e.g., Redis). Hosting provider is intentionally left open at this stage.
+MVP runs a single API instance on **Railway** (`api` Docker service with `/healthz` and `ForwardedHeaders` `ForwardLimit = 2`, managed Railway `postgres`, and `client` nginx static container injecting `PM_API_BASE` and `PORT`). Local development is orchestrated via **`.NET Aspire 17`** (`PocketMoney.AppHost`) with a persistent `postgres:16` container and Aspire Dashboard OpenTelemetry + Serilog OTLP telemetry. Scaling note: horizontal scale-out later requires sticky sessions or a SignalR backplane (e.g., Redis).
 
 ## 8. Cross-Cutting Concerns → NFR Traceability
 
@@ -157,7 +158,7 @@ MVP runs a single API instance. Scaling note: horizontal scale-out later require
 | Security (NFR-4) | PINs hashed (never plaintext); JWT validation middleware; IP-ban guard; household scoping on every query; input validation at UI/API/DB (SDS §9) |
 | Auditability | Append-only `audit_logs` written by all admin/security actions |
 | Time handling | All timestamps stored UTC; UI renders local time (SRS §8) |
-| Quality | Tiered test strategy (Application unit, API integration on real PostgreSQL, Client bUnit) + immutable EF migrations — SDS §13/§11 |
+| Quality | Tiered test strategy (Global, Application unit, API integration on real PostgreSQL, Client bUnit, and Playwright E2E with non-Production Test Auth) + immutable forward-only EF migrations (`M001`, `M002`) — SDS §13/§11 |
 
 ## 9. Architectural Decisions Summary
 
@@ -177,5 +178,5 @@ MVP runs a single API instance. Scaling note: horizontal scale-out later require
 
 ## 10. Open Items
 
-1. **Hosting provider** not yet selected — deployment view (§7) is cloud-agnostic by design.
-2. **SignalR scale-out** strategy (sticky sessions vs. backplane) deferred until post-MVP load requires it.
+1. **SignalR scale-out** strategy (sticky sessions vs. backplane) deferred until post-MVP load requires it.
+2. **Client CDN migration** (e.g., Cloudflare Pages) remains an optional post-V1 optimization (CI/CD doc D-1).

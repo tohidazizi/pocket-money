@@ -1,4 +1,4 @@
-# SAD ↔ SDS Traceability Matrix (Version 1.0)
+# SAD ↔ SDS Traceability Matrix (Version 1.1)
 
 This matrix ensures that every architectural decision, flow, and component described in the **SAD** is fully backed by concrete design details in the **SDS**.
 
@@ -21,6 +21,7 @@ This matrix ensures that every architectural decision, flow, and component descr
 | **Presentation** (Client + API + Shared) | SDS §1.3 (Solution Structure), §6 (Shared Device Guard), §7 (API endpoints) |
 | **Core** (Domain + Application + DTOs + Contracts) | SDS §1.3, §2.3 (Entities), §3 (Algorithms), §4 (LedgerService) |
 | **Infrastructure** (Persistence + Authentication) | SDS §1.3, §2.4 (EF configs), §1.4 (Firebase adapter) |
+| **Orchestration** (AppHost + ServiceDefaults) | SDS §1.1, §1.3, §1.5 (`.NET Aspire 17`, OpenTelemetry, Serilog OTLP) |
 | **Cross-layer** (Global constants, enums) | SDS §2.1 (Constants), §2.2 (Enums) |
 
 ✔ Perfect match.

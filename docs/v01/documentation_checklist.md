@@ -19,7 +19,7 @@
 
 ## 3. Implementation & Code
 
-- [  ] Root README.md (Setup & Installation)
+- [X] Root README.md (Setup & Installation)
 - [  ] Inline Code Comments & API Docstrings
 - [  ] Contribution Guidelines (CONTRIBUTING.md)
 

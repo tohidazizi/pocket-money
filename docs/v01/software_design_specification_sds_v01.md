@@ -1,10 +1,10 @@
 # Software Design Specification (SDS)
 
 > * **Project Name:** Pocket-Money, Virtual Family Allowance & Ledger Web Application
-> * **Version:** 1.0
-> * **Target Release:** V1 Minimal Viable Product (MVP)
-> * **Date:** 13 August 2026
-> * **Document Status:** Approved / Final Baseline
+> * **Version:** 1.1
+> * **Target Release:** V1.1
+> * **Date:** 30 December 2026
+> * **Document Status:** Approved / Updated Baseline
 
 ## 1. System Architecture & Project Structure
 
@@ -12,11 +12,12 @@ The Pocket-Money platform is designed as a decoupled, multi-tenant web applicati
 
 ### 1.1 Technology Stack Summary
 
-* **Frontend:** Blazor WebAssembly (.NET 11)
+* **Frontend:** Blazor WebAssembly (.NET 11) + MudBlazor v9
 * **Backend:** ASP.NET 11 Minimal APIs & SignalR Hubs
+* **Orchestration & Observability (Local):** `.NET Aspire 17` (`PocketMoney.AppHost`, `PocketMoney.ServiceDefaults`), OpenTelemetry, and conditional Serilog OTLP export
 * **Database:** PostgreSQL 16+ via Entity Framework Core 11 (Npgsql)
-* **Authentication:** Firebase Authentication (Parents) + Custom 365-day JWT Issuer (Children)
-* **Email Service:** SendGrid (for second parent invitation delivery)
+* **Authentication:** Firebase Authentication (Parents) + Custom 365-day JWT Issuer (Children) + strictly non-Production Test Auth for E2E testing
+* **Email Service:** SendGrid (for second parent invitation delivery; `LoggingInvitationEmailDispatcher` logs raw token in `Development` only)
 
 ### 1.2 Solution/Project Stack
 
@@ -41,63 +42,35 @@ The Pocket-Money platform is designed as a decoupled, multi-tenant web applicati
 
 ```text
 ├── src/
+│   ├── Orchestration/
+│   │    ├── PocketMoney.AppHost/              # .NET Aspire 17 local orchestrator (postgres:16 -> api -> client)
+│   │    └── PocketMoney.ServiceDefaults/      # OpenTelemetry, health checks, resilience, service discovery
+│   │
 │   ├── Cross Layer/
-│   │    └── PocketMoney.Global/          # Globally shared Enums, Constants, Helpers, etc.
+│   │    └── PocketMoney.Global/               # Globally shared Enums, Constants, CurrencyType, Helpers
 │   │
 │   ├── Domain/
-│   │    └── PocketMoney.Domain/          # Domain Entities  (Code-First), Value Objects, etc.
-│   │        ├── Entities/
-│   │        ├── ValueObjects/
-│   │        │ etc.
+│   │    └── PocketMoney.Domain/               # Domain Entities (Code-First), Value Objects
 │   │
 │   ├── Application/
-│   │    ├── PocketMoney.Application/     # Core application logics
-│   │    │   ├── Households/
-│   │    │   ├── Parents/
-│   │    │   ├── Children/
-│   │    │   ├── Transactions/
-│   │    │   │ etc.
-│   │    │
-│   │    ├── PocketMoney.Application.Model/ # Request models and response models used in the Application.Contract;
-│   │    │   │                              # API and Client also use these models.
-│   │    │   ├── Households/
-│   │    │   ├── Parents/
-│   │    │   ├── Children/
-│   │    │   ├── Transactions/
-│   │    │   │ etc.
-│   │    │
-│   │    └── PocketMoney.Application.Contract/  # Application Interfaces for API tier
-│   │        ├── Interfaces/
-│   │        │ etc.
+│   │    ├── PocketMoney.Application/          # Core application services
+│   │    ├── PocketMoney.Application.Model/    # Shared request/response DTOs
+│   │    └── PocketMoney.Application.Contract/ # Application interfaces
 │   │
-│   ├── Infrastructure/   
-│   │   ├── PocketMoney.Persistence/       # DbContext, EF Configurations, Repositories
-│   │   │   ├── Data/
-│   │   │   ├── EntityConfigurations/
-│   │   │   └── Migrations/
-│   │   │
-│   │   └── PocketMoney.Authentication/    # Firebase integration
-│   │       └── adapter to Firebase
+│   ├── Infrastructure/
+│   │    ├── PocketMoney.Persistence/          # DbContext, EF Configurations, Migrations (M001, M002)
+│   │    └── PocketMoney.Authentication/       # Firebase JWT adapter + non-Production Test Auth
 │   │
-│   ├── Presentation/
-│   │   ├── PocketMoney.Shared/            # Shared "only" between API and Client
-│   │   │   └── Utilities/
-│   │   │
-│   │   │   ├── PocketMoney.Api/               # Minimal API Endpoints, SignalR Hubs, Middlewares, Auth Handlers
-│   │   │   │   ├── Endpoints/
-│   │   │   ├── Hubs/
-│   │   │   └── Middlewares/
-│   │   │
-│   │   └── PocketMoney.Client/            # Blazor WASM UI Components, State, Services
-│   │       ├── Pages/
-│   │       ├── Shared/
-│   │       └── Services/
-│   │
-│   └── Tests/
-│       ├── PocketMoney.Application.Test/
-│       ├── PocketMoney.Api.Test/
-│       └── PocketMoney.Client.Test/
+│   └── Presentation/
+│        ├── PocketMoney.Shared/               # Shared only between API and Client
+│        ├── PocketMoney.Api/                  # Minimal API Endpoints, SignalR Hubs, Middlewares
+│        └── PocketMoney.Client/               # Blazor WASM UI Components, State, Services
 │
+└── tests/
+    ├── PocketMoney.Global.Test/
+    ├── PocketMoney.Application.Test/
+    ├── PocketMoney.Api.Test/
+    └── PocketMoney.Client.Test/               # bUnit + Playwright E2E (Category=E2E)
 ```
 
 ### 1.4 Configuration & Secrets
@@ -121,9 +94,11 @@ Rules:
 
 * Npgsql.EntityFrameworkCore.PostgreSQL
 * Scalar.AspNetCore
-* Serilog.AspNetCore
-* refit
-* Microsoft.Extensions.Http.Resilience
+* Serilog.AspNetCore + Serilog.Sinks.OpenTelemetry
+* Aspire.Hosting.AppHost / Aspire.Hosting.Dotnet / Aspire.Hosting.PostgreSQL / Aspire.Npgsql.EntityFrameworkCore.PostgreSQL (`.NET Aspire 17`)
+* OpenTelemetry.Extensions.Hosting / Instrumentation / Exporter.OpenTelemetryProtocol
+* Refit
+* Microsoft.Extensions.Http.Resilience + Microsoft.Extensions.ServiceDiscovery
 * MudBlazor
 
 Testing (see §13 — versions pinned centrally via `Directory.Packages.props`):
@@ -134,6 +109,7 @@ Testing (see §13 — versions pinned centrally via `Directory.Packages.props`):
 * FluentAssertions
 * bUnit (Blazor component tests)
 * Testcontainers.PostgreSQL (real PostgreSQL for `PocketMoney.Api.Test`)
+* Microsoft.Playwright (browser E2E tests in `PocketMoney.Client.Test`)
 
 
 ## 2. Domain Models & EF Core Code-First Schema
@@ -191,14 +167,23 @@ public static class Constants
         public const byte PermanentLockThreshold = MaxFailedAttemptsPerLockout * 3; // 9 → permanent
     }
 
-    // Global IP ban (NFR-4). IP bans apply app-wide; static assets/CDN are exempt.
+    // IP ban ladder for child login brute-force protection (NFR-4).
+    // Enforced on child login; static assets/CDN and parent Firebase endpoints are exempt.
     public static class IpBan
     {
-        public const byte FailureThreshold = 10;   // failures from one IP within the window
+        public const byte FailureThreshold = 10;   // valid-format failures from one IP within the window
         public const byte FailureWindowHours = 24;
         public const byte FirstBanDays = 1;        // 24 hours
         public const byte SecondBanDays = 7;       // 1 week
         public const byte ThirdBanDays = 30;       // 1 month
+        public const int BanDecayDays = 30;        // quiet period after expiry before BanCount resets to 0
+    }
+
+    public static class Parent
+    {
+        public const int EmailMaxLength = 320;
+        public const int MaxPinVerifyAttempts = 5;
+        public const int PinVerifyCooldownMinutes = 5;
     }
 }
 ```
@@ -282,7 +267,7 @@ Rules:
 
 * **Persistence:** entities store the currency as its string `Key` (the record type name, e.g. `"IRR"`); the record type itself never touches EF. Resolution is `CurrencyType.Parse(key)`; unknown keys are rejected with `400` (§9.2).
 * **Household default + per-child scope:** the household holds a `DefaultCurrencyKey` that new child profiles inherit at creation. Each child then owns its own currency — e.g. a younger child earns Points while an older child gets real money.
-* **Changeable by parents:** a child's `CurrencyKey` can be changed at any time via `PUT /api/v1/household/children/{id}/currency` (§7.1). The current balance **carries over numerically** into the new denomination (50 Points → 50 USD); the parent makes that decision knowingly. The append-only ledger is unaffected: every row keeps its original currency via the `Transaction.CurrencyKey` snapshot (§2.3), so history renders in its original denomination. Changes are audit-logged (`AuditEventType.ChildCurrencyChanged`, §8).
+* **Changeable by parents:** a child's `CurrencyKey` can be changed at any time via `PUT /api/v1/household/children/{id}/currency` (§7.1). The current balance **carries over numerically** into the new denomination (50 Points → 50 USD); however, if `CurrentBalance` has more fractional digits than the target currency's `DecimalDigits` (e.g., `10.50 USD` → `Point`), the change is **rejected with `409 currency_precision_conflict`** (never rounded — §9.4). The append-only ledger is unaffected: every row keeps its original currency via the `Transaction.CurrencyKey` snapshot (§2.3), so history renders in its original denomination. Changes are audit-logged (`AuditEventType.ChildCurrencyChanged`, §8).
 * **Decimal precision** is inherent to the currency (`DecimalDigits`): Point/IRR/IRRT = 0, USD/CAD/EuroFr/EuroDe/Pound = 2, IRRHT/OMR = 3.
 
 ### 2.2 Shared Enums (`PocketMoney.Global`)
@@ -567,6 +552,13 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
         // sharing a timestamp page without gaps or duplicates.
         builder.HasIndex(t => new { t.ChildId, t.CreatedAt, t.Id })
             .IsDescending(false, true, true);
+
+        // M002_RestrictTransactionCreatorDelete: protect append-only ledger rows
+        // from silent cascade deletion when referencing parents.
+        builder.HasOne(t => t.Creator)
+            .WithMany()
+            .HasForeignKey(t => t.CreatorId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -578,9 +570,9 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
 
 ## 3. Core Algorithms & Security Engine
 
-### 3.1 Base-31 Account ID Generator (`PocketMoney.Application`)
+### 3.1 Base-31 Account ID Generator
 
-Excludes `O`, `I`, `S`, `U`, and `Q` to prevent visual confusion. Generation is server-side only, during child profile creation (FR-P3); the client merely displays the ID. Uniqueness collisions are retried by the caller — the unique index on `children.account_id` (§2.4) is the final guarantee.
+Excludes `O`, `I`, `S`, `U`, and `Q` to prevent visual confusion. Generation is server-side only, during child profile creation (FR-P3), using unbiased `RandomNumberGenerator.GetInt32(Alphabet.Length)`; the client merely displays the ID. Uniqueness collisions (`23505`) are retried by the caller — the unique index on `children.account_id` (§2.4) is the final guarantee.
 
 ```csharp
 namespace PocketMoney.Application;
@@ -683,6 +675,8 @@ public async Task HandleFailedLoginAsync(string accountId, ClientInfo clientInfo
 
 ```
 
+* **Active-lock freeze & timing hardening (v01.1.0):** While a lock is active (`IsPermanentlyLocked` or `LockedUntil > now`), failed attempts return `423` without advancing `UnsuccessfulLoginAttempts`, shortening an existing lock, or escalating tiers (`UnsuccessfulLoginAttempts` saturates at `byte.MaxValue`). Unknown valid-format Account IDs execute a dummy `PinHasher.Verify` to equalize `401` response latency. Format-invalid requests are audited in `LoginAttempts` without burning the IP-ban counter, and `IpBan.BanCount` decays to `0` after `Constants.IpBan.BanDecayDays` (30 days) of quiet post-expiry time.
+
 ### 3.4 Manual Lock / Unlock (FR-P8)
 
 Parents lock and unlock a child account explicitly via `PUT /api/v1/household/children/{id}/lock` (§7.1). Semantics:
@@ -736,27 +730,37 @@ public async Task<TransactionResultDto> CreateTransactionAsync(CreateTransaction
         _dbContext.Transactions.Add(transaction);
         await _dbContext.SaveChangesAsync();
         await tx.CommitAsync();
-
-        // Broadcast real-time update via SignalR
-        await _hubContext.Clients.Group($"child_{child.Id}")
-            .SendAsync("OnBalanceUpdated", newBalance, transaction);
-
-        return TransactionResultDto.Success(transaction);
     }
     catch
     {
         await tx.RollbackAsync();
         throw;
     }
+
+    // Best-effort real-time broadcast OUTSIDE the DB transaction so push
+    // failures never trigger rollback or return 500 after commit.
+    try
+    {
+        await _hubContext.Clients.Group($"child_{child.Id}")
+            .SendAsync("OnBalanceUpdated", newBalance, transaction, CancellationToken.None);
+    }
+    catch (Exception ex)
+    {
+        _logger.LogWarning(ex, "SignalR push failed after committing transaction {TransactionId}", transaction.Id);
+    }
+
+    return TransactionResultDto.Success(transaction);
 }
 
 ```
+
+*(Note: Under `.NET Aspire`, `EnrichNpgsqlDbContext<PocketMoneyDbContext>` is configured with `settings.DisableRetry = true` so explicit `BeginTransactionAsync` blocks remain valid without `NpgsqlRetryingExecutionStrategy` conflicts.)*
 
 ## 5. Parent Invitation Flow (SendGrid + Firebase)
 
 1. **Invite Request:** Parent 1 submits Parent 2’s email via `POST /api/v1/household/invitations`.
 2. **Token Generation:** Backend verifies Household parent count < `Constants.MaxParentsPerHousehold` **and no pending invitation exists** (unaccepted and unexpired); otherwise rejects with `409 Conflict`. Then creates a `HouseholdInvitation` record with an encrypted token, and dispatches an invitation email using SendGrid.
-3. **Acceptance:** Parent 2 clicks link (`[https://pocketmoney.app/invitations/accept?token=](https://pocketmoney.app/invitations/accept?token=)...`).
+3. **Acceptance:** Parent 2 clicks link (`{ClientBaseUrl}/login/parent?invite={token}`; the client also supports `/invitations/accept?token=…` forwarding into `/login/parent?invite=…`). `LoggingInvitationEmailDispatcher` logs the raw token only in `Development` (`***` elsewhere). Auto-registration on `GET /household` honors pending invitations only when `email_verified = true` using exact case-insensitive email matching (`403 email_not_verified` otherwise).
 4. **Auth Link:** Parent 2 logs in or registers via Firebase Auth on Blazor WASM.
 5. **Linking:** Backend validates the invitation token **and re-checks the cap inside the same database transaction**: current parent count is still < `MaxParentsPerHousehold`, and the accepting Firebase UID does not already belong to any household (§2.4). Re-checking at acceptance closes the race where two outstanding invitations could otherwise produce 3 parents. On success: links Parent 2's Firebase UID to the existing `HouseholdId` and logs the event in `AuditLog`; on failure: `409 Conflict`.
 6. **UI rule:** the "Invite another parent" action is hidden/disabled whenever the household already has 2 parents **or a pending invitation exists**. The button state is a convenience — the server-side `409` checks in steps 2 and 5 are the authority.
@@ -816,6 +820,7 @@ public class InactivityTimerService : IDisposable
 | `PUT` | `/api/v1/household/children/{id}/lock` | Parent JWT | Manually locks or unlocks a child account (`{ "locked": bool }`, §3.4): lock sets `LockedUntil = MaxValue`; unlock clears it and resets the failure counter. Rotates `SecurityStamp`; audit-logged as `ChildAccountLocked` / `ChildAccountUnlocked` |
 | `PUT` | `/api/v1/household/children/{id}/currency` | Parent JWT | Changes a child's currency (§2.1.1): balance carries over numerically, ledger rows keep their original currency snapshot; audit-logged as `ChildCurrencyChanged` |
 | `PUT` | `/api/v1/household/parents/me/pin` | Parent JWT | Sets or updates the caller's Parent Lock PIN; `currentPin` required only when a PIN already exists (`hasPin = true`, §2.3) |
+| `POST` | `/api/v1/household/parents/me/pin/verify` | Parent JWT | Read-only verification of the caller's Parent Lock PIN for idle-unlock (no audit spam; 5-attempt cooldown → `423 parent_pin_locked`; `409 parent_pin_not_set` when `hasPin = false`) |
 | `GET` | `/api/v1/household/transactions` | Parent / Child | Gets all transactions; filterable by `childId`, transaction type (`CREDIT`/`DEBIT`), transaction date range, amount range; searchable by transaction reason (case-insensitive substring); Keyset-paginated timeline, `created_at DESC` (§12), Params: `cursor` (opaque, omit for first page), `pageSize` (default `Timeline.DefaultPageSize`, capped at `Timeline.MaxPageSize`). Response: `{ items, nextCursor }` — `nextCursor: null` signals end of history \*\* |
 | `GET` | `/api/v1/household/children/me` | Child JWT | Returns the calling child's own profile: `displayName`, `currentBalance`, and resolved currency info (§2.1.1) — the child dashboard source (FR-C3) |
 | `POST` | `/api/v1/household/transactions` | Parent JWT | Executes atomic transaction (`CREDIT`/`DEBIT`) |
@@ -831,11 +836,11 @@ The endpoint table defines operations; this section fixes the HTTP status each o
 | --- | --- | --- |
 | `400` | `validation_error` | §9 violations: length, characters, format, decimal scale, unknown currency key |
 | `401` | `invalid_credentials`, `token_invalid`, `token_expired`, `security_stamp_mismatch` | Child auth failure (§3.2 stale stamp → `401`); parent PIN mismatch on `PUT /household/parents/me/pin` |
-| `403` | `ip_banned`, `owner_only` | IP ban (§3.3); non-owner household deletion (§2.3) |
+| `403` | `ip_banned`, `owner_only`, `invitation_sender_only`, `email_not_verified` | IP ban on child login (§3.3); non-owner household deletion (§2.3); non-sender invitation cancellation (§5); unverified email on pending invite auto-join |
 | `404` | `not_found` | Missing resource, or resource outside caller's household (never `403`, to avoid leaking existence) |
-| `409` | `parent_cap_reached`, `invitation_pending`, `already_in_household`, `invitation_invalid`, `invitation_expired`, `children_max_reached` | Invitation flow (§5); child cap (§2.1) |
+| `409` | `parent_cap_reached`, `invitation_pending`, `already_in_household`, `invitation_invalid`, `invitation_expired`, `children_max_reached`, `currency_precision_conflict`, `parent_pin_not_set` | Invitation flow (§5); child cap (§2.1); currency precision loss (§9.4); parent PIN verify without PIN |
 | `422` | `negative_balance_not_acceptable` | Business-rule rejection after validation — DEBIT below zero (§4) |
-| `423` | `account_locked`, `account_permanently_locked` | Child lockout ladder (§2.1 Lockout, §3.3); timed tiers carry `lockedUntil` |
+| `423` | `account_locked`, `account_permanently_locked`, `parent_pin_locked` | Child lockout ladder (§2.1 Lockout, §3.3) or manual lock (§3.4); parent PIN verify cooldown |
 
 * `422` marks a well-formed request that domain logic rejects (§4 negative balance) — distinct from `400`, which marks malformed input (§9).
 * `423` (Locked, WebDAV origin) is chosen over `429 Too Many Requests`: the account is locked, not merely rate-limited — a correct PIN would still fail until the tier expires (or, for permanent lock — ladder or manual — until a parent unlocks the account, §3.4).
@@ -875,10 +880,12 @@ public class LedgerHub : Hub
 
 ```
 
-`OnBalanceUpdated` is pushed to group `child_{id}` after **every** server-side change to a child's balance or currency:
+`OnBalanceUpdated` is pushed best-effort after commit to group `child_{id}` after **every** server-side change to a child's balance or currency:
 
 * after a committed `CREDIT`/`DEBIT` (§4), and
 * after a currency change (§2.1.1) — no balance value changes, but the child dashboard must re-render the carried-over balance in the new denomination.
+
+WebSocket authentication extracts `?access_token=` on `/hubs/*` via `JwtBearerEvents.OnMessageReceived` across `Firebase`/`FirebaseReal`, `TestFirebase`, and `Child` schemes. `LedgerHub.JoinChildGroup` verifies household/child ownership and the child's current `SecurityStamp`, and the client `LedgerHubService` automatically rejoins `child_{id}` groups on `Reconnected`.
 
 ## 8. Audit Logging Schema & Event Tracking
 
@@ -927,7 +934,7 @@ Validation runs in three layers: **UI**, **API boundary** (DTO validation before
 | Child / Parent `DisplayName` | 100 | Unicode letters, digits, space, `-`, `'`, `.` | Input/Display |
 | Household `DisplayName` | 60 | Unicode letters, digits, space, `-`, `'`, `.` | Input/Display |
 | `CurrencyKey` (§2.1.1) | ≤ `CurrencyType.KeyMaxLength` | Must resolve via `CurrencyType.Parse(key)`; unknown keys rejected with `400` | Input/Display |
-| Transaction `Reason` | 255 | Free-form Unicode; control characters (U+0000–U+001F, U+007F) stripped; emoji restricted to `Constants.Transaction.ReasonEmojiWhitelist` — non-whitelisted emoji stripped at the API boundary (authoritative); the client also strips them pre-submit for immediate feedback | Input/Display |
+| Transaction `Reason` | 255 | Free-form Unicode; control characters (C0, C1 `U+0080–U+009F`, DEL) and Unicode bidi override/isolate controls stripped; ordinary symbols (`✓`, `⬅`, `⌘`) preserved; emoji restricted to `Constants.Transaction.ReasonEmojiWhitelist` — non-whitelisted emoji stripped at the API boundary (authoritative); the client also strips them pre-submit for immediate feedback | Input/Display |
 | PINs (child & parent) | 4 | Exactly 4 digits, `^\d{4}$` | Input |
 | Invitation email | 320 | RFC-5322 shape; verified again by Firebase at acceptance | Input/Display |
 
@@ -1061,7 +1068,11 @@ The server is the **sole authority** on whether more records exist. The client n
 
 ## 13. Testing Strategy
 
-Three test projects (§1.3, `Tests/`) — each tier is tested with the strategy matching its risk profile. All tests run in CI on every PR; merges are blocked on failure.
+Four test projects (`tests/`) — each tier is tested with the strategy matching its risk profile. Non-E2E tests run in CI (`--filter "Category!=E2E"`) on every PR; Playwright E2E tests (`Category=E2E`) run against live non-Production environments via server-gated Test Auth (fail-fast and never registered in `Production`).
+
+### 13.0 `PocketMoney.Global.Test` — Shared Primitive Tests
+
+Covers `CurrencyType` auto-registration, parsing, and decimal digit constraints.
 
 ### 13.1 `PocketMoney.Application.Test` — Unit Tests (the core)
 
@@ -1087,12 +1098,10 @@ Run against a **real PostgreSQL** via Testcontainers (never mocked) so EF Core, 
 * Concurrency: two parallel debits against one child serialize to a correct result (§4)
 * Timeline pagination contract: cursor stability, `nextCursor: null` end-of-history signal (§12)
 
-### 13.3 `PocketMoney.Client.Test` — Blazor Component Tests (bUnit)
+### 13.3 `PocketMoney.Client.Test` — Blazor Component Tests (bUnit) & Playwright E2E
 
-* PIN pad: input handling, wrong-PIN feedback
-* Inactivity timer: 5-minute lock trigger, reset on interaction (FR-P6)
-* Timeline exhausted-flag stop rule: no further fetches after `nextCursor: null` (§12.3)
-* Shared-device guard: "Switch to Parent" flow behind the Parent PIN modal (FR-S1)
+* **bUnit (`Unit/`):** PIN pad, Base-31 `AccountIdInput` normalization, `ChildrenHistory` retry & badge clearing, persistent inactivity timer (`pm_parent_locked`), `AppState.EnsureRestoredAsync()`, `ParentIdleUnlock` Sign out escape hatch, and timeline exhausted-flag stop rule (§12.3).
+* **Playwright E2E (`E2E/`, `[Trait("Category", "E2E")]`):** Full end-to-end browser coverage of parent & child login (success and failure), onboarding, invitations, child CRUD, transactions, currency changes, lock/unlock, PIN resets, idle lock, reloads, and responsive layouts using non-Production server-gated Test Auth (activated per browser context via `pm-config.json` interception).
 
 ### 13.4 Frameworks & Packages
 

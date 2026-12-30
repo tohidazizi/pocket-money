@@ -1,12 +1,12 @@
 # CI/CD Pipeline Configuration
 
 > * **Project:** Pocket-Money
-> * **Version:** 1.0
-> * **Date:** 16 August 2026
-> * **Target Release:** V1
-> * **Document Status:** Approved
-> * **Companion Docs:** SRS v1.0 · SDS v1.0 (source of truth) · SAD v1.0 · API Specification v1.0
-> * **Scope:** Continuous Integration (GitHub Actions) and Continuous Deployment (Railway) for the V1 release. Local development workflow is out of scope except where it intersects the pipeline.
+> * **Version:** 1.1
+> * **Date:** 30 December 2026
+> * **Target Release:** V1.1
+> * **Document Status:** Approved / Updated Baseline
+> * **Companion Docs:** SRS · SDS (source of truth) · SAD · API Specification
+> * **Scope:** Continuous Integration (GitHub Actions), Continuous Deployment (Railway), and `.NET Aspire 17` local orchestration where it intersects the pipeline.
 
 ## 1. Overview
 
@@ -31,15 +31,15 @@ Principles:
 * `main` is always deployable. No manual deploy steps; merge = deploy.
 * CI is the **only** quality gate — Railway deploys only after Actions passes.
 * No secrets in the repo. All configuration via environment variables (SDS §6.3).
-* .NET SDK version pinned in `global.json`; Docker base images pinned to the same version (currently .NET 11 Preview; re-pin at GA in November 2026).
+* .NET SDK version pinned in `global.json` (`11.0.101`); Docker base images pinned to `11.0` (`sdk:11.0` / `aspnet:11.0`).
 
 ## 2. Environments
 
 | Environment | Where | Purpose | Database |
 | --- | --- | --- | --- |
-| Local | WSL (`dotnet run`) | Development | Windows-hosted Postgres (Docker), `localhost:5432` |
-| CI | GitHub Actions runner | Build & test on every push/PR | Ephemeral Postgres service container |
-| Production | Railway | Deployed V1 | Railway Postgres plugin (managed) |
+| Local | `.NET Aspire 17` (`PocketMoney.AppHost`) or manual `dotnet run` | Development + Aspire Dashboard (OTLP traces, metrics, Serilog logs) | Managed `postgres:16` container (`pocketmoney-postgres-data` persistent volume) |
+| CI | GitHub Actions runner | Build & non-E2E tests on every push/PR | Ephemeral `postgres:16` service container |
+| Production | Railway | Deployed app (`api`, `postgres`, `client`) | Railway Postgres plugin (managed) |
 
 V1 ships with a **single Railway environment (production)**. A staging environment (cloned Railway environment) is a post-V1 option, not a V1 cost.
 
@@ -56,7 +56,7 @@ One workflow file: `.github/workflows/ci.yml`.
 
 | Job | Steps | Notes |
 | --- | --- | --- |
-| `api` | checkout → setup-dotnet (version from `global.json`) → `dotnet restore` → `dotnet build -c Release` → `dotnet test` | `dotnet test` runs both unit and integration test projects. Integration tests get an **ephemeral Postgres service container** (`postgres:17`) with a fresh schema per run via EF migrations. |
+| `api` | checkout → setup-dotnet (version from `global.json`) → `dotnet restore` → `dotnet build -c Release` → `dotnet test --filter "Category!=E2E"` | Runs Global, Application unit, PostgreSQL API integration, Production-safety (`TestAuthSecurityTests`), and Client bUnit tests against an ephemeral `postgres:16` service container. Playwright E2E tests (`Category=E2E`) execute separately against a live non-Production client+API using server-gated Test Auth. |
 | `client` | checkout → setup-dotnet → `dotnet publish PocketMoney.Client -c Release` | Proves the Blazor WASM app compiles and publishes. Published artifacts are uploaded as workflow artifacts for traceability. |
 
 Quality gates (both jobs must pass before Railway may deploy):
@@ -77,20 +77,20 @@ None required in V1: integration tests use the service-container Postgres with t
 | --- | --- | --- |
 | `api` | `Dockerfile` (multi-stage) at repo root | ASP.NET Core 11 Minimal APIs + SignalR `/hubs/ledger`. |
 | `postgres` | Railway Postgres plugin | Connection string injected into `api` via Railway variable reference. |
-| `client` | Static service (see open decision D-1) | Blazor WASM published output. |
+| `client` | `src/Presentation/PocketMoney.Client/Dockerfile` (`nginx:1.27-alpine`) | Blazor WASM published output; injects `PM_API_BASE` into `pm-config.json` and dynamic `$PORT` into nginx config at startup. |
 
 ### 4.2 Dockerfile (API)
 
 Multi-stage build:
 
 ```
-sdk:11.0-preview     ──► restore + publish PocketMoney.Api
-runtime:11.0-preview ──► final image: explicit WORKDIR + non-root USER, EXPOSE 8080
+sdk:11.0    ──► restore + publish PocketMoney.Api (includes PocketMoney.ServiceDefaults)
+aspnet:11.0 ──► final image: WORKDIR /app, non-root USER 1000, honors dynamic $PORT (default 8080)
 ```
 
-* Final stage sets both explicitly — `WORKDIR /app` and `USER app` (a dedicated non-root user created in the image) — reinforcing non-root execution and a predictable runtime context regardless of base-image defaults.
-* Base image tags pinned and bumped deliberately (preview → `11.0` at GA).
-* Health check path: `/healthz` (returns 200 when API + DB connectivity OK). Railway healthcheck configured against it.
+* Final stage sets both explicitly — `WORKDIR /app` and `USER 1000` (Azure Linux runtime base image) — reinforcing non-root execution and a predictable runtime context.
+* Base image tags pinned to `11.0` alongside `global.json`.
+* Health check path: `/healthz` (returns 200 when API + DB connectivity OK). Railway healthcheck configured against it. (`/health` and `/alive` from `PocketMoney.ServiceDefaults` are mapped in `Development` only.)
 
 ### 4.3 Deployment Flow
 
@@ -110,10 +110,12 @@ Names only — values are set in the Railway dashboard, never committed (SDS §6
 | `Firebase__ProjectId` / `Firebase__ServiceAccount` | Admin SDK for parent ID-token verification |
 | `Email__Provider` / `SendGrid__ApiKey` | Invitation emails (SDS §5.3) |
 | `Security__IpBan__Enabled`, `Security__IpBan__*` | Ban-ladder tuning (SDS §10.2) |
-| `Cors__AllowedOrigins` | Client origin URL(s) |
-| `ASPNETCORE_ENVIRONMENT` | `Production` |
+| `Client__AllowedOrigins__0` | Client origin URL(s) for CORS (and non-Development fallback for `ClientBaseUrl`) |
+| `ClientBaseUrl` | Public client URL used in parent invitation links (auto-falls back to non-localhost `Client:AllowedOrigins` outside Development) |
+| `PM_API_BASE` | *(Client service)* Public API base URL injected into `pm-config.json` at nginx container start |
+| `ASPNETCORE_ENVIRONMENT` | `Production` (`TestAuth:Enabled=true` throws on startup in `Production`) |
 
-**Proxy headers:** Railway routes traffic through a proxy. The API enables `UseForwardedHeaders` and trusts Railway's proxies so the IP-ban ladder (SDS §10.2) sees real client IPs, not the proxy's.
+**Proxy headers:** Railway routes traffic through a proxy (`client -> Railway edge proxy -> api`). The API enables `UseForwardedHeaders` with `ForwardLimit = 2` so the IP-ban ladder (SDS §3.3) sees real client IPs rather than the Railway edge proxy IP.
 
 ## 5. Versioning & Release
 

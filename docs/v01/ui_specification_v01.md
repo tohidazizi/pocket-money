@@ -1,9 +1,9 @@
 # Pocket-Money — UI Specification
 
 > * **Project Name:** Pocket-Money, Virtual Family Allowance & Ledger Web Application
-> * **Version**: 1.0
-> * **Date**: 5 August, 2026
-> * **Status**: Approved
+> * **Version**: 1.1
+> * **Date**: 30 December 2026
+> * **Status**: Approved / Updated Baseline
 > * **Scope**: Client application (`PocketMoney.Client`)
 > * **Related docs**: Software Requirement Specification (SRS), Software Design Specification, API Specification
 
@@ -12,7 +12,7 @@ This document captures the **UI-layer decisions** agreed between product and eng
 ## 1. Technology & Design System
 
 * **Framework:** Blazor WebAssembly (`PocketMoney.Client`, SDS §1.1/§1.3), targeting modern evergreen browsers.
-* **Component library:** MudBlazor (Material Design). The prototype and the final UI are built on the same design language so prototype screens map ~1:1 to MudBlazor components (AppBar, Cards, FAB, Dialog, NavDrawer, …).
+* **Component library:** MudBlazor v9 (Material Design), with `<MudPopoverProvider />` mounted at the root (`App.razor`). The prototype and the final UI are built on the same design language so prototype screens map ~1:1 to MudBlazor components (AppBar, Cards, FAB, Dialog, NavDrawer, …). Authenticated navigation chrome and logout controls are hidden on unauthenticated routes.
 * **Design language:** Google Material Design 3 conventions:
   * Color roles (primary / surface / outline / error), tonal palettes.
   * 8 dp spacing grid; elevation levels; Nunito typeface (§1.1).
@@ -69,8 +69,9 @@ The approved visual identity is "Ledger Paper": warm cream surfaces, deep ledger
   * a button to log in as a new child (Account ID + PIN form);
   * an **"I'm a Parent"** button (parent login).
   * If ChildrenHistory Storage is unavailable or empty, the page redirects automatically to the app homepage.
-* **ChildrenHistory Storage** — browser `localStorage`, key–value pairs: `{ key: AccountID, value: child_display_name }`.
-* Clarification: The UI does not know if an child account is locked or not at this page. The API response to login attmept will r in with PIN **Locked children are visible but not selectable** — a locked account (timed ladder, permanent ladder, or manual lock) renders with a lock badge and, for timed locks, a live countdown. Its entry explains that a parent must unlock it (FR-P8); the PIN form is not offered.
+* **ChildrenHistory Storage** — browser `localStorage` storing `{ accountId, displayName, lockedUntil }` entries per previously logged-in child.
+* Clarification: The UI does not know in advance whether a child account is currently locked on this page; it caches `lockedUntil` (or `"permanent"`) from `423` login responses and renders a lock badge (and live countdown for timed locks). Because a parent may have unlocked the child server-side, cached locked entries remain tappable so the child can retry PIN-only login; a successful login explicitly clears the cached lock badge.
+* **Account ID input (`AccountIdInput`)**: 5 single-character boxes (`#aid-0..4`) that normalize `O→0` and `I→1`, ignore excluded Base-31 letters (`S`, `U`, `Q`), and render empty slots as `""` (never `'\0'`).
 
 ### 3.2 Condition I — child has a dedicated device
 
@@ -87,7 +88,7 @@ The approved visual identity is "Ledger Paper": warm cream surfaces, deep ledger
 
 ### 3.4 Single active session rule
 
-* Parent login clears any stored child session token.
+* Parent login clears any stored child session token; `pm_session` stores only the role marker (never the raw Firebase ID token), and `AppState.EnsureRestoredAsync()` restores sessions across full browser reloads while using cached `user.getIdToken()`.
 * Child login clears any stored parent session.
 * ChildrenHistory Storage is retained across parent sessions (it is a convenience list, not a session).
 
@@ -95,8 +96,10 @@ The approved visual identity is "Ledger Paper": warm cream surfaces, deep ledger
 
 The Parent Lock PIN is retained **solely** as the inactivity-unlock mechanism (amends FR-S1, keeps FR-P6 inactivity behavior):
 
-* Parent session locks after 5 minutes of inactivity (SDS §6.1; tab switching, backgrounding, and screen lock all count).
-* Unlock = enter the 4-digit Parent Lock PIN in the modal.
+* Parent session locks after 5 minutes of inactivity (SDS §6.1; tab switching, backgrounding, and screen lock all count; overridable via `parentIdleTimeoutSeconds` in `pm-config.json`).
+* Lock state (`pm_parent_locked`) persists across reloads and navigation to `/`; the timer stops on logout or child login.
+* Unlock = enter the 4-digit Parent Lock PIN in `ParentIdleUnlock`, verified read-only via `POST /api/v1/household/parents/me/pin/verify` (with brute-force cooldown), or use the **Sign out** escape hatch if the PIN is forgotten or not yet set.
+* Parents can set or update their PIN after onboarding via **Change Parent PIN** / **Set Parent PIN** in the Parent Dashboard gear menu.
 * The PIN is **not** a gate between child and parent sessions (no switch-to-parent affordance exists — §3.3).
 
 ## 5. Account Lock & Unlock (FR-P8)
@@ -107,7 +110,7 @@ The Parent Lock PIN is retained **solely** as the inactivity-unlock mechanism (a
 * UI representations:
   * Child card (parent dashboard): lock badge; "Unlock" action; for timed ladder locks a live countdown to automatic expiry.
   * Permanently locked child (ladder or manual): "Unlock" is the only recovery path (no PIN-reset shortcut).
-  * Child login / ChildrenHistory: locked entries show the lock badge instead of the PIN form.
+  * Child login / ChildrenHistory: cached locked entries display the lock badge and remain tappable to retry PIN login once unlocked by a parent.
 
 ## 6. Error Surfaces (ProblemDetails)
 
@@ -123,10 +126,10 @@ All API errors are RFC 9457 ProblemDetails (API Spec §1.4, SDS §7.0/§7.1.1). 
 The prototype covers:
 
 1. Landing page ("I'm a Kid" / "I'm a Parent") and ChildrenHistory Page.
-2. Parent login (Firebase mock) + first-parent onboarding (settings + PIN) and second-parent onboarding (PIN only).
-3. Parent dashboard: child cards (balance, currency, lock badge), invite-parent (send/cancel), household settings, delete household (owner only).
-4. Child drill-down: per-child timeline (`GET /household/transactions?childId={id}`), log transaction, change currency (with numerical carry-over warning), lock/unlock, PIN change.
-5. Child login (Account ID + PIN, and PIN-only via ChildrenHistory) and child dashboard (balance + timeline).
+2. Parent login (Firebase auth, plus `/invitations/accept` forwarding `?token=`/`?invite=` to `/login/parent?invite=…`) + first-parent onboarding (settings + PIN) and second-parent onboarding (PIN only).
+3. Parent dashboard: child cards (balance, currency, lock badge), invite-parent (send/cancel), household settings, Change/Set Parent PIN menu item, delete household (owner only).
+4. Child drill-down: per-child timeline (`GET /household/transactions?childId={id}`), log transaction, change currency (with numerical carry-over warning and precision-conflict disable guard), lock/unlock, PIN change.
+5. Child login (Account ID + PIN, and PIN-only via ChildrenHistory) and single-screen child dashboard (`/child`, balance + live SignalR balance/currency updates + timeline).
 6. Error surfaces: lockout countdowns, permanent lock, IP-banned screen, parent PIN idle-unlock modal.
 7. Empty states for all lists (no children yet, no transactions yet, no history).
 

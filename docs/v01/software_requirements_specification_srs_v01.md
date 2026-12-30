@@ -5,10 +5,10 @@ Pocket-Money app is a virtual family allowance & ledger web application.
 ## 1. Document Overview & Metadata
 
 * **Project Name:** Pocket-Money, Virtual Family Allowance & Ledger Web Application
-* **Version:** 1.0
-* **Target Release:** V1 Minimal Viable Product (MVP)
-* **Date:** 13 August 2026
-* **Document Status:** Approved / Final Baseline
+* **Version:** 1.1
+* **Target Release:** V1.1
+* **Date:** 30 December 2026
+* **Document Status:** Approved / Updated Baseline
 
 ## 2. Project Description & Scope
 
@@ -138,7 +138,7 @@ The system consists of four primary entities: `Households`, `Parents`, `Children
   * Only the first parent (household creator) can delete the household.
     * Household deletion shall physically delete all household data (except audit logs) and is irreversible. User must be alarmed and approve the process.
 * **FR-P2 (Parent Management)** (features for version 1):
-  * A parent can invite another parent to his/her Household.
+  * A parent can invite another parent to his/her Household (auto-joining a pending invitation requires a verified email address matching the invited email).
   * Maximum parents in each Household: 2.
   * A parent cannot remove the other parent from the Household.
   * A parent cannot remove him/herself from a Household.
@@ -161,7 +161,7 @@ The system consists of four primary entities: `Households`, `Parents`, `Children
   * Unlocking clears the lock and resets the unsuccessful-login counter (the lockout ladder restarts).
 * **FR-P7 (Child Currency Change):**
   * Parent shall be able to change a child's currency at any time from the Parent Dashboard.
-  * On change, the child's current balance carries over **numerically** into the new currency (no conversion rate); the parent makes this decision knowingly.
+  * On change, the child's current balance carries over **numerically** into the new currency (no conversion rate); if the current balance has more fractional digits than the target currency supports, the change is rejected rather than rounded so no un-debitable remainder is stranded.
   * Past transactions are immutable: each keeps the currency it was recorded in (§4.3, FR-P6), and the timeline renders each record in its own currency.
 * **FR-P5 (Transaction Logging):**
   * Parent shall select a child, specify transaction type (`CREDIT` or `DEBIT`), enter a positive monetary `amount`, and enter a non-empty `reason`.
@@ -223,9 +223,9 @@ The system consists of four primary entities: `Households`, `Parents`, `Children
   * After the account is unlocked, if another 3 consecutive unsuccessful login attempts are made to the same child account, the account must be locked for 15 minutes;
   * After the second unlock, if a third set of 3 consecutive unsuccessful login attempts is made to the same child account, the account must be permanently locked;
   * A parent can unlock their child's account via a dedicated lock/unlock action; unlocking does **not** require changing the PIN.
-  * If 10 unsuccessful login attempts are made from the same IP address, whether against one or multiple child accounts, that IP address must be banned for 24 hours the first time, 1 week the second time, and 1 month the third time.
-    * IP ban will be on the IP across the app; The IP cannot access any Parent account or PocketMoney Account in any Household.
-    * IP ban does NOT block static assets, like homepage of the website, CDN, etc.
+  * Attempts made while a lock is already active are rejected without escalating the lockout tier or shortening a manual/longer lock.
+  * If 10 valid-format unsuccessful login attempts are made from the same IP address within 24 hours, whether against one or multiple child accounts, that IP address must be banned for 24 hours the first time, 1 week the second time, and 1 month the third time (ban escalation count decays after 30 quiet days post-expiry).
+    * IP ban applies to child login endpoints; static assets, CDN, and parent Firebase endpoints are exempt.
 
 ## 7. Audit important events
 

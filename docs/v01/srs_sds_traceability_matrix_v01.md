@@ -35,7 +35,7 @@ This matrix ensures every requirement in the **Software Requirements Specificati
 | Append‑only ledger | DS §2.3 Transaction entity, DS §4 |
 | Concurrency control | DS §4 (`FOR UPDATE` row lock) |
 | **FR‑P6** Immutable ledger | DS §4 (no edit/delete), DS §7.1 (no endpoints) |
-| Parent inactivity lock (5 min) | DS §2.1 `ParentInactivityLockMs`, DS §6 InactivityTimerService |
+| Parent inactivity lock (5 min) | DS §2.1 `ParentInactivityLockMs`, DS §6 InactivityTimerService, DS §7.1 `POST /api/v1/household/parents/me/pin/verify` |
 
 ## 2. Child Interface & View (FR‑C)
 
@@ -65,9 +65,9 @@ This matrix ensures every requirement in the **Software Requirements Specificati
 | **NFR‑4** PIN hashing & lockout ladder | DS §2.3 `Parent.ParentPinHash` (empty = not set yet), `Child.PinHash`, DS §3.3 ladder, DS §3.4 unlock without PIN change |
 | Record all unsuccessful login attempts | DS §3.3 LoginAttempt entity |
 | Lockout ladder (3→5m, 6→15m, 9→permanent) | DS §2.1 Lockout constants, DS §3.3 logic, DS §7.1.1 (`423 account_locked` / `account_permanently_locked`) |
-| Parent unlocks child account | DS §7.1 child PIN reset resets lockout |
-| IP ban (10 failures → 24h, 1w, 1m) | DS §2.1 IpBan constants, DS §3.3 logic, DS §7.1.1 (`403 ip_banned`) |
-| IP ban does not block static assets | DS §3.3 (ban applies only to auth endpoints) |
+| Parent unlocks child account | DS §3.4 & §7.1 `PUT /api/v1/household/children/{id}/lock` (unlocks and resets failure counter without changing PIN) |
+| IP ban (10 failures → 24h, 1w, 1m) | DS §2.1 IpBan constants (with 30-day decay), DS §3.3 logic, DS §7.1.1 (`403 ip_banned`) |
+| IP ban does not block static assets | DS §3.3 (ban applies to child login endpoints; static assets and parent Firebase endpoints exempt) |
 
 ## 5. Audit Logging (SRS §7)
 

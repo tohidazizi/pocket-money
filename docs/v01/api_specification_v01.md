@@ -1,12 +1,12 @@
 # API Specification
 
 > * **Project:** Pocket-Money
-> * **Version:** 1.0
-> * **Date:** 13 August 2026
-> * **Target Release:** V1 MVP
-> * **Document Status:** Approved / Final Baseline
-> * **Companion Docs:** SRS v1.0 (requirements) · SDS v1.0 (source of truth) · SAD v1.0 (architecture)
-> **Scope:** REST API surface of `PocketMoney.Api` — all 15 endpoints of SDS §7.1. SignalR (`/hubs/ledger`) is specified in SDS §7.2 and is outside this document.
+> * **Version:** 1.1
+> * **Date:** 30 December 2026
+> * **Target Release:** V1.1
+> * **Document Status:** Approved / Updated Baseline
+> * **Companion Docs:** SRS · SDS (source of truth) · SAD (architecture)
+> **Scope:** REST API surface of `PocketMoney.Api` — all 16 endpoints of SDS §7.1. SignalR (`/hubs/ledger`) is specified in SDS §7.2 and is outside this document. Non-Production test-only endpoints (`/api/v1/test/*`) are strictly excluded in `Production` and documented in SDS §13.
 
 ## 1. Conventions
 
@@ -60,11 +60,11 @@ All errors are ASP.NET Core **ProblemDetails** per RFC 9457 (SDS §7.0); statuse
 | --- | --- | --- |
 | `400` | `validation_error` | SDS §9 violations: length, characters, format, decimal scale, unknown currency key |
 | `401` | `invalid_credentials`, `token_invalid`, `token_expired`, `security_stamp_mismatch` | Auth failures |
-| `403` | `ip_banned`, `owner_only`, `invitation_sender_only` | IP ban (SDS §3.3); non-owner attempted household deletion (FR-P1); invitation cancelled by a parent other than its sender (SDS §5 step 7) |
+| `403` | `ip_banned`, `owner_only`, `invitation_sender_only`, `email_not_verified` | IP ban on child login (SDS §3.3); non-owner attempted household deletion (FR-P1); invitation cancelled by a parent other than its sender (SDS §5 step 7); unverified email matching a pending invitation on `GET /household` |
 | `404` | `not_found` | Missing resource, or resource outside caller's household |
-| `409` | `parent_cap_reached`, `invitation_pending`, `already_in_household`, `invitation_invalid`, `invitation_expired`, `children_max_reached` | Invitation-flow conflicts (SDS §5); child cap (SDS §2.1) |
+| `409` | `parent_cap_reached`, `invitation_pending`, `already_in_household`, `invitation_invalid`, `invitation_expired`, `children_max_reached`, `currency_precision_conflict`, `parent_pin_not_set` | Invitation-flow conflicts (SDS §5); child cap (SDS §2.1); currency change would lose fractional balance precision (SDS §9.4); Parent PIN verify called before a PIN is configured |
 | `422` | `negative_balance_not_acceptable` | Business rule rejection after validation (SDS §4) |
-| `423` | `account_locked`, `account_permanently_locked` | Child account lockout (SDS §2.1 Lockout, §3.3) or manually locked by a parent (SDS §3.4); also returned by `PUT …/children/{id}/pin` while locked |
+| `423` | `account_locked`, `account_permanently_locked`, `parent_pin_locked` | Child account lockout (SDS §2.1 Lockout, §3.3) or manually locked by a parent (SDS §3.4); also returned by `PUT …/children/{id}/pin` while locked; or Parent Lock PIN verification cooldown (§4.2) |
 
 ## 2. Auth — Child
 
@@ -93,10 +93,10 @@ Token lifetime: `Constants.Child.TokenLifetimeDays` = 365 days (FR-C2). The chil
 
 Errors:
 
-* `401 invalid_credentials` — wrong account ID or PIN; `unsuccessful_login_attempts` incremented (never reset by logout, FR-C2).
-* `423 account_locked` — ProblemDetails carries a `lockedUntil` extension (5-min / 15-min tiers).
+* `401 invalid_credentials` — wrong account ID or PIN; `unsuccessful_login_attempts` incremented when the account is unlocked (never reset by logout, FR-C2; unknown Account IDs run a dummy hash verification to equalize latency).
+* `423 account_locked` — ProblemDetails carries a `lockedUntil` extension (5-min / 15-min tiers). Attempts made while a lock is active return `423` without advancing the lockout counter or shortening an existing lock.
 * `423 account_permanently_locked` — 9+ cumulative failures **or** manually locked by a parent, **no** `lockedUntil` extension; only a parent's unlock clears it (§5.3, SDS §3.4).
-* `403 ip_banned` — IP is in an active ban (SDS §3.3 IpBan).
+* `403 ip_banned` — IP is in an active ban (SDS §3.3 IpBan; applies to child login only, format-invalid payloads are audited without burning the IP budget, and `BanCount` decays after 30 quiet days).
 
 **No logout endpoint:** child JWTs are stateless; logout discards the token locally and does not reset the failure counter (FR-C2).
 
@@ -110,7 +110,7 @@ A household is auto-created server-side on a parent's **first** Firebase sign-in
 
 **For the first parent** = Create a new Household + create the Parent related to it.
 
-**For the next parent** = Create the Parent related to the household that invited them.
+**For the next parent** = Create the Parent related to the household that invited them (requires `email_verified = true` and an exact case-insensitive email match; an unverified caller matching a pending invitation receives `403 email_not_verified` without creating a solo household).
 
 #### Onboarding
 
@@ -167,7 +167,7 @@ Changing the household default currency affects **future** children only; existi
 
 ### 3.4 DELETE /household — parent JWT
 
-Physical deletion of the tenant subtree; **owner parent only** (FR-P1). Irreversible; UI confirmation is client-side (SRS FR-P1).
+Physical deletion of the tenant subtree inside a single atomic database transaction (FK-safe order: `Transactions` → `Children` → `HouseholdInvitations` → `Parents` → `Households`); **owner parent only** (FR-P1). Irreversible; UI confirmation is client-side (SRS FR-P1).
 
 * `204` — deleted. `audit_logs` and global `login_attempts` survive (SDS §10). Logged: `HouseholdDeleted`.
 * `403 owner_only` — caller is not the household creator (owner = earliest `Parent.CreatedAt` in the household, SDS §2.3).
@@ -221,6 +221,20 @@ Sets or updates the caller's 4-digit Parent Lock PIN. Logged: `ParentPinChanged`
 * `200` — `{ }`.
 * `401 invalid_credentials` — `currentPin` mismatch.
 * `400 validation_error` — format violations (including `currentPin` supplied with `hasPin: false`, or omitted with `hasPin: true`).
+
+### 4.2 POST /household/parents/me/pin/verify — parent JWT
+
+Read-only verification of the caller's 4-digit Parent Lock PIN for unlocking an idle-locked parent session. Does not re-hash the PIN or emit a `ParentPinChanged` audit log. Protected by a per-parent brute-force attempt limiter (5 consecutive failures → 5-minute cooldown).
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `pin` | string | `^\d{4}$` |
+
+* `200` — `{ }` (failed attempt counter reset).
+* `400 validation_error` — PIN is not 4 digits.
+* `401 invalid_credentials` — wrong Parent PIN.
+* `409 parent_pin_not_set` — caller has `hasPin: false`.
+* `423 parent_pin_locked` — too many failed verification attempts; ProblemDetails carries `lockedUntil`.
 
 ## 5. Children
 
@@ -287,7 +301,8 @@ Changes a child's currency (FR-P7, SDS §2.1.1). Semantics:
 | `currencyKey` | string | Must resolve via `CurrencyType.Parse` — unknown key → `400` |
 
 * `200` — `{ "currency": { …resolved record… }, "currentBalance": 87.5 }`. Logged: `ChildCurrencyChanged` (SDS §8).
-* Then SignalR `OnBalanceUpdated` push to group `child_{id}` so the child's open dashboard re-renders in the new denomination (SDS §7.2).
+* `409 currency_precision_conflict` — child's `currentBalance` has more fractional digits than the target currency's `decimalDigits` (rejected, never rounded — SDS §9.4).
+* Then best-effort SignalR `OnBalanceUpdated` push to group `child_{id}` so the child's open dashboard re-renders in the new denomination (SDS §7.2).
 
 ### 5.5 GET /household/children/me — child JWT
 
