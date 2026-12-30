@@ -1,5 +1,9 @@
 <Solution>
   <Folder Name="/src/" />
+  <Folder Name="/src/Orchestration/">
+    <Project Path="src/Orchestration/PocketMoney.AppHost/PocketMoney.AppHost.csproj" />
+    <Project Path="src/Orchestration/PocketMoney.ServiceDefaults/PocketMoney.ServiceDefaults.csproj" />
+  </Folder>
   <Folder Name="/src/Application/">
     <Project Path="src/Application/PocketMoney.Application.Contract/PocketMoney.Application.Contract.csproj" />
     <Project Path="src/Application/PocketMoney.Application.Model/PocketMoney.Application.Model.csproj" />

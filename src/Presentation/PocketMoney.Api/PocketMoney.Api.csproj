@@ -3,6 +3,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Orchestration/PocketMoney.ServiceDefaults/PocketMoney.ServiceDefaults.csproj" />
     <ProjectReference Include="../../Application/PocketMoney.Application/PocketMoney.Application.csproj" />
     <ProjectReference Include="../../Application/PocketMoney.Application.Contract/PocketMoney.Application.Contract.csproj" />
     <ProjectReference Include="../../Application/PocketMoney.Application.Model/PocketMoney.Application.Model.csproj" />
@@ -12,8 +13,10 @@
     <ProjectReference Include="../../Cross Layer/PocketMoney.Global/PocketMoney.Global.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.OpenTelemetry" />
     <PackageReference Include="Scalar.AspNetCore" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />

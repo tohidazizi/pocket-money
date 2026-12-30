@@ -16,12 +16,24 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
-    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.26.0" />
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
+    <!-- .NET Aspire 17 (AppHost, ServiceDefaults & PostgreSQL telemetry) -->
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="17.0.2" />
+    <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="11.1.0" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
+    <PackageVersion Include="Serilog.Sinks.OpenTelemetry" Version="4.3.1" />
     <!-- Client — .NET 11 Blazor WASM versions. -->
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.1" />
-    <PackageVersion Include="MudBlazor" Version="9.16.0" />
+    <PackageVersion Include="MudBlazor" Version="9.17.0" />
     <PackageVersion Include="Refit" Version="18.2.1" />
     <PackageVersion Include="Refit.HttpClientFactory" Version="18.2.1" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
@@ -31,9 +43,10 @@
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
-    <PackageVersion Include="FluentAssertions" Version="8.12.0" />
-    <PackageVersion Include="bunit" Version="2.15.2" />
+    <PackageVersion Include="FluentAssertions" Version="8.12.1" />
+    <PackageVersion Include="bunit" Version="2.16.3" />
     <PackageVersion Include="Testcontainers.PostgreSQL" Version="4.17.0" />
     <PackageVersion Include="Microsoft.Playwright" Version="1.66.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 </Project>

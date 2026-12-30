@@ -9,6 +9,7 @@ WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY PocketMoney.slnx ./
 COPY ["src/Cross Layer", "src/Cross Layer/"]
+COPY src/Orchestration/PocketMoney.ServiceDefaults src/Orchestration/PocketMoney.ServiceDefaults
 COPY src/Domain src/Domain
 COPY src/Application src/Application
 COPY src/Infrastructure src/Infrastructure

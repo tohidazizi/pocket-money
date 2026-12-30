@@ -14,16 +14,62 @@ using PocketMoney.Persistence;
 using PocketMoney.Persistence.Data;
 using Scalar.AspNetCore;
 using Serilog;
+using Serilog.Sinks.OpenTelemetry;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// --- Logging (SDS §1.5: Serilog) ---
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .WriteTo.Console());
+// --- Aspire ServiceDefaults (OpenTelemetry, health checks, resilience, discovery) ---
+builder.AddServiceDefaults();
+
+// --- Logging (SDS §1.5: Serilog + conditional Aspire OTLP export) ---
+builder.Host.UseSerilog((ctx, cfg) =>
+{
+    cfg.ReadFrom.Configuration(ctx.Configuration)
+        .Enrich.FromLogContext()
+        .WriteTo.Console();
+
+    var otlpEndpoint = ctx.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+    if (!string.IsNullOrWhiteSpace(otlpEndpoint))
+    {
+        cfg.WriteTo.OpenTelemetry(options =>
+        {
+            options.Endpoint = otlpEndpoint;
+            options.Protocol = string.Equals(
+                ctx.Configuration["OTEL_EXPORTER_OTLP_PROTOCOL"],
+                "http/protobuf",
+                StringComparison.OrdinalIgnoreCase)
+                ? OtlpProtocol.HttpProtobuf
+                : OtlpProtocol.Grpc;
+
+            var headers = ctx.Configuration["OTEL_EXPORTER_OTLP_HEADERS"];
+            if (!string.IsNullOrWhiteSpace(headers))
+            {
+                foreach (var pair in headers.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var parts = pair.Split('=', 2);
+                    if (parts.Length == 2)
+                    {
+                        options.Headers[parts[0].Trim()] = parts[1].Trim();
+                    }
+                }
+            }
+
+            var serviceName = ctx.Configuration["OTEL_SERVICE_NAME"];
+            if (!string.IsNullOrWhiteSpace(serviceName))
+            {
+                options.ResourceAttributes["service.name"] = serviceName;
+            }
+        });
+    }
+});
 
 // --- Persistence (SDS §1.3 Infrastructure) ---
 builder.Services.AddPocketMoneyPersistence(builder.Configuration);
+builder.EnrichNpgsqlDbContext<PocketMoneyDbContext>(settings =>
+{
+    // Preserve explicit BeginTransactionAsync calls in Application & TestAuth endpoints.
+    settings.DisableRetry = true;
+});
 
 // --- Application services ---
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -144,6 +190,8 @@ if (!app.Environment.IsProduction())
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapDefaultEndpoints();
 
 app.MapGet("/healthz", async (PocketMoneyDbContext db, CancellationToken ct) =>
 {
