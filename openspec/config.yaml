@@ -1,0 +1,67 @@
+schema: spec-driven
+
+context: |
+  - Repository: `tohidazizi/pocket-money` (GitHub: https://github.com/tohidazizi/pocket-money).
+  - Every OpenSpec change MUST have a numeric issue ID provided by the user (e.g., `1` or `103`), zero-padded to 4 digits (`0001`, `0103`), and use the change folder name `issue-{4-digit-id}-{short-title}` (e.g., `issue-0001-upgrade-to-postgresql-19`).
+  - Changes should match a GitHub issue in `tohidazizi/pocket-money` when one exists, but OpenSpec may still proceed when no matching GitHub issue exists after user confirmation.
+
+rules:
+  proposal:
+    - Include the matching GitHub issue URL (`https://github.com/tohidazizi/pocket-money/issues/<id>`) when linked, or note `Local change (no matching GitHub issue)` otherwise.
+
+lifecycle:
+  actions:
+    require-issue-and-confirm-github:
+      title: Validate issue ID, match GitHub issue, and confirm before creating change
+      description: Require a numeric issue ID, check for a matching GitHub issue on tohidazizi/pocket-money, and confirm with the user before creating the change.
+      instructions: |
+        Before running `openspec new change`:
+        1. Verify the user provided a numeric issue ID (e.g., `1` or `103`). If missing, stop and ask the user for the issue ID.
+        2. Normalize the unpadded numeric ID (e.g., `0103` -> `103`, `0001` -> `1`) and check GitHub for a matching issue via `gh issue view <unpadded-id> -R tohidazizi/pocket-money --json number,title,state,url,body,labels`.
+        3. Zero-pad the issue ID to 4 digits (e.g., `1` -> `0001`, `103` -> `0103`) and derive the change name strictly as `issue-{4-digit-id}-{short-kebab-title}`.
+        4. Present the proposed change name to the user and ask for explicit confirmation before creating the change:
+           - If a matching GitHub issue exists: show its number, title, state, and URL, and ask the user to confirm creating the change linked to that issue (using the GitHub issue context to shape the plan).
+           - If no matching GitHub issue exists (or GitHub lookup fails/is unavailable): tell the user no matching GitHub issue was found, and ask them to confirm proceeding as a local change without a GitHub issue link.
+        5. Wait for the user's confirmation before running `openspec new change`.
+
+    link-github-issue-on-create:
+      title: Comment OpenSpec change link on matching GitHub issue
+      description: Record the newly created OpenSpec change ID on the linked GitHub issue in tohidazizi/pocket-money.
+      instructions: |
+        If this change is linked to a matching GitHub issue in `tohidazizi/pocket-money`:
+        1. Check existing comments on the issue to avoid duplicate posts.
+        2. Post a concise comment noting that OpenSpec change `openspec/changes/<change-name>/` has been created for this issue.
+        If no matching GitHub issue exists, skip this action without error. Report any failed GitHub write and continue.
+
+    check-github-issue-before-apply:
+      title: Sync requirements with linked GitHub issue before apply
+      description: Re-check the linked GitHub issue for updated requirements or comments before starting implementation.
+      instructions: |
+        Read the change's `proposal.md` for a GitHub issue link (`https://github.com/tohidazizi/pocket-money/issues/<id>`).
+        If no GitHub issue is linked, skip this action silently.
+        Otherwise, fetch the latest issue body and comments via `gh issue view <id> -R tohidazizi/pocket-money --json number,title,state,body,comments`.
+        If the issue is closed or contains new/conflicting requirements compared to the plan, report the difference and ask how to proceed before editing code.
+        If GitHub cannot be reached, report that limitation and continue.
+
+    update-github-issue-on-archive:
+      title: Post archive summary on linked GitHub issue
+      description: Comment the archived OpenSpec change path on the linked GitHub issue and optionally offer to close it.
+      instructions: |
+        Read the archived change's `proposal.md` for a GitHub issue link (`https://github.com/tohidazizi/pocket-money/issues/<id>`).
+        If no GitHub issue is linked, skip this action silently.
+        Otherwise, comment the archived location (`openspec/changes/archive/<target-name>/`) and a brief summary on the GitHub issue (avoiding duplicate comments), and ask whether the user also wants to close the GitHub issue.
+        Report any failed GitHub update and continue.
+
+  triggers:
+    - on: change.create.before
+      action: require-issue-and-confirm-github
+      mode: auto
+    - on: change.create.completed
+      action: link-github-issue-on-create
+      mode: suggest
+    - on: change.apply.before
+      action: check-github-issue-before-apply
+      mode: auto
+    - on: change.archive.completed
+      action: update-github-issue-on-archive
+      mode: suggest
