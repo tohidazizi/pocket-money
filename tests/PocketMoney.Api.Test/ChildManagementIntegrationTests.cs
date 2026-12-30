@@ -181,25 +181,43 @@ public class ChildManagementIntegrationTests
     // ------------------------------------------------------------------
 
     [Fact]
-    public async Task Currency_change_carries_balance_numerically()
+    public async Task Currency_change_carries_balance_numerically_and_rejects_fractional_precision_loss()
     {
         var (_, owner) = await _fixture.SeedHouseholdAsync();
         var created = (await CreateService().CreateAsync(owner.Id, "Mia", UniqueIp()))
             .Should().BeOfType<CreateChildResult.Created>().Which.Child;
 
-        // Seed a balance directly — transactions phase lands later.
+        // Seed a 2-decimal balance (87.50).
         await using (var seedDb = _fixture.CreateContext())
         {
             var child = await seedDb.Children.SingleAsync(c => c.Id == created.Id);
-            child.CurrentBalance = 87.500m;
+            child.CurrentBalance = 87.50m;
             await seedDb.SaveChangesAsync();
         }
 
-        var result = await CreateService().ChangeCurrencyAsync(owner.Id, created.Id, "IRR", UniqueIp());
+        // Switching to USD (2 decimals) succeeds and carries 87.50 numerically.
+        var toUsd = await CreateService().ChangeCurrencyAsync(owner.Id, created.Id, "USD", UniqueIp());
+        var usdChanged = toUsd.Should().BeOfType<ChangeCurrencyResult.Changed>().Which.Response;
+        usdChanged.Currency.Key.Should().Be("USD");
+        usdChanged.CurrentBalance.Should().Be(87.50m);
 
-        var changed = result.Should().BeOfType<ChangeCurrencyResult.Changed>().Which.Response;
-        changed.Currency.Key.Should().Be("IRR");
-        changed.CurrentBalance.Should().Be(87.500m); // carried over numerically
+        // M3: Switching 87.50 to IRR (0 decimals) is rejected with 409 PrecisionConflict
+        // because the .50 fraction could never be debited under 0-decimal validation.
+        var conflict = await CreateService().ChangeCurrencyAsync(owner.Id, created.Id, "IRR", UniqueIp());
+        conflict.Should().BeOfType<ChangeCurrencyResult.PrecisionConflict>();
+
+        // Once the balance has 0 fractional remainder (87.00), switching to IRR succeeds.
+        await using (var settleDb = _fixture.CreateContext())
+        {
+            var child = await settleDb.Children.SingleAsync(c => c.Id == created.Id);
+            child.CurrentBalance = 87.00m;
+            await settleDb.SaveChangesAsync();
+        }
+
+        var toIrr = await CreateService().ChangeCurrencyAsync(owner.Id, created.Id, "IRR", UniqueIp());
+        var irrChanged = toIrr.Should().BeOfType<ChangeCurrencyResult.Changed>().Which.Response;
+        irrChanged.Currency.Key.Should().Be("IRR");
+        irrChanged.CurrentBalance.Should().Be(87.00m);
 
         var unknown = await CreateService().ChangeCurrencyAsync(owner.Id, created.Id, "XYZ", UniqueIp());
         unknown.Should().BeOfType<ChangeCurrencyResult.ValidationFailed>();

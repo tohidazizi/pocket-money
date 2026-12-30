@@ -17,13 +17,11 @@ public static class Base31Generator
 
     public static string GenerateAccountId()
     {
-        Span<byte> randomBytes = stackalloc byte[AccountIdLength];
-        RandomNumberGenerator.Fill(randomBytes);
-
         Span<char> accountId = stackalloc char[AccountIdLength];
         for (int i = 0; i < AccountIdLength; i++)
         {
-            accountId[i] = Alphabet[randomBytes[i] % Alphabet.Length];
+            // L9: Unbiased rejection-sampled index over [0, 31) instead of byte % 31.
+            accountId[i] = Alphabet[RandomNumberGenerator.GetInt32(Alphabet.Length)];
         }
 
         return new string(accountId);

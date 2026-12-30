@@ -128,6 +128,11 @@ public static class ChildEndpoints
             {
                 ChangeCurrencyResult.Changed c => Results.Ok(c.Response),
                 ChangeCurrencyResult.ValidationFailed v => ValidationProblem(v.Detail),
+                ChangeCurrencyResult.PrecisionConflict p => Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Conflict",
+                    detail: p.Detail,
+                    extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.CurrencyPrecisionConflict }),
                 ChangeCurrencyResult.NotFound => NotFoundProblem(),
                 _ => throw new InvalidOperationException("Unhandled currency result."),
             };

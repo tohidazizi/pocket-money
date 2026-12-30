@@ -20,16 +20,25 @@
             var target = CurrencyType.Parse(_newKey);
             if (target is not null)
             {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
-                    @ChildName's balance becomes @MoneyFormat.Format(CurrentBalance, CurrencyDto.From(target))
-                    (was @MoneyFormat.Format(CurrentBalance, CurrentCurrency)).
-                </MudAlert>
+                if (HasPrecisionConflict(target))
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                        @ChildName's current balance (@MoneyFormat.Format(CurrentBalance, CurrentCurrency)) has fractional digits that @target.Key (@target.DecimalDigits decimal places) cannot represent. Settle the fractional remainder before switching to @target.Key.
+                    </MudAlert>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+                        @ChildName's balance becomes @MoneyFormat.Format(CurrentBalance, CurrencyDto.From(target))
+                        (was @MoneyFormat.Format(CurrentBalance, CurrentCurrency)).
+                    </MudAlert>
+                }
             }
         }
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="Cancel">Cancel</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Confirm" Disabled="@(_newKey is null)">
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Confirm" Disabled="@(!CanConfirm)">
             Change currency
         </MudButton>
     </DialogActions>
@@ -43,6 +52,14 @@
     [Parameter] public CurrencyDto CurrentCurrency { get; set; } = default!;
 
     private string? _newKey;
+
+    private bool CanConfirm =>
+        _newKey is not null
+        && CurrencyType.Parse(_newKey) is { } target
+        && !HasPrecisionConflict(target);
+
+    private bool HasPrecisionConflict(CurrencyType target) =>
+        decimal.Round(CurrentBalance, target.DecimalDigits) != CurrentBalance;
 
     private void Confirm() => MudDialog.Close(DialogResult.Ok(_newKey));
     private void Cancel() => MudDialog.Cancel();

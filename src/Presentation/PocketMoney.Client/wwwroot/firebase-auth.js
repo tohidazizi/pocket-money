@@ -164,7 +164,7 @@ globalThis.pmFirebase = (() => {
       });
       const user = auth.currentUser;
       if (!user) return null;
-      return await user.getIdToken(true);
+      return await user.getIdToken();
     },
 
     // Subscribe to auth-state changes; .NET callback via DotNetObjectReference.

@@ -22,8 +22,9 @@ else if (State.Household is null)
 else
 {
     var h = State.Household;
-    var me = h.Parents.FirstOrDefault(p => p.IsOwner) ?? h.Parents.FirstOrDefault();
-    var amIOwner = me?.IsOwner == true && me.Id == _myUid;
+    var owner = h.Parents.FirstOrDefault(p => p.IsOwner) ?? h.Parents.FirstOrDefault();
+    var currentParent = h.Parents.FirstOrDefault(p => p.Id == _myUid) ?? owner;
+    var amIOwner = owner?.IsOwner == true && owner.Id == _myUid;
 
     <MudContainer MaxWidth="MaxWidth.Medium" Class="py-4">
         <div class="d-flex align-center mb-2">
@@ -37,6 +38,10 @@ else
             <MudMenu Icon="@Icons.Material.Outlined.Settings" AriaLabel="Household menu"
                      AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                 <MudMenuItem Icon="@Icons.Material.Outlined.Edit" OnClick="() => OpenSettingsAsync()">Household settings</MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Outlined.Pin"
+                             OnClick="() => OpenPinSetupAsync(firstRun: currentParent?.HasPin != true)">
+                    @(currentParent?.HasPin == true ? "Change Parent PIN" : "Set Parent PIN")
+                </MudMenuItem>
                 <MudMenuItem Icon="@Icons.Material.Outlined.PersonAdd" OnClick="() => OpenInviteAsync()"
                              Disabled="@(h.Parents.Count >= h.MaxParents)">Invite a parent</MudMenuItem>
                 @if (amIOwner)
@@ -227,14 +232,17 @@ else
         if (bearer is null) return;
 
         var parameters = new DialogParameters { ["FirstRun"] = firstRun };
-        var dialog = await Dialogs.ShowAsync<ParentPinSetupDialog>("Set your Parent PIN", parameters);
+        var dialog = await Dialogs.ShowAsync<ParentPinSetupDialog>(
+            firstRun ? "Set your Parent PIN" : "Change your Parent PIN",
+            parameters);
         var result = await dialog.Result;
         if (result is { Canceled: false, Data: ParentPinSetupDialog.Result r })
         {
             try
             {
                 await Api.SetParentPinAsync(bearer, new SetParentPinRequest(r.CurrentPin, r.NewPin));
-                Snackbar.Add("Parent PIN set.", Severity.Success);
+                Snackbar.Add(firstRun ? "Parent PIN set." : "Parent PIN updated.", Severity.Success);
+                await RefreshAsync(bearer);
             }
             catch (ApiException ex)
             {

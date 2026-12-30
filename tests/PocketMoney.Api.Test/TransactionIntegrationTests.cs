@@ -30,6 +30,15 @@ public class TransactionIntegrationTests
             => Task.CompletedTask;
     }
 
+    private sealed class ThrowingLedgerPush : ILedgerPushService
+    {
+        public Task PushTransactionAsync(Guid childId, decimal newBalance, object dto, CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated SignalR hub push failure after DB commit.");
+
+        public Task PushCurrencyChangedAsync(Guid childId, decimal balance, string currencyKey, CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated SignalR currency push failure after DB commit.");
+    }
+
     /// <summary>Fresh service + context per operation — mirrors one scoped context per request.</summary>
     private TransactionService CreateService()
     {
@@ -79,6 +88,26 @@ public class TransactionIntegrationTests
             .Which.RemainingAfter.Should().Be(3.5m);
 
         (await ReloadAsync(child.Id)).CurrentBalance.Should().Be(3.5m);
+    }
+
+    [Fact]
+    public async Task Post_commit_SignalR_push_failure_still_returns_Created_without_500()
+    {
+        var (_, owner, child) = await SeedChildAsync();
+        await using var db = _fixture.CreateContext();
+        var service = new TransactionService(db, Time, new ThrowingLedgerPush());
+
+        var result = await service.CreateAsync(
+            owner.Id,
+            new CreateTransactionRequest(child.Id, "CREDIT", 12.00m, "Allowance"),
+            UniqueIp());
+
+        result.Should().BeOfType<CreateTransactionResult.Created>(
+            "a post-commit SignalR failure must not rollback a committed transaction or throw 500 (M2)")
+            .Which.RemainingAfter.Should().Be(12.00m);
+
+        (await ReloadAsync(child.Id)).CurrentBalance.Should().Be(12.00m);
+        (await _fixture.CreateContext().Transactions.CountAsync(t => t.ChildId == child.Id)).Should().Be(1);
     }
 
     [Fact]

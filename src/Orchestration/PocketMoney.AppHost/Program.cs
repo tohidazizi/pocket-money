@@ -23,7 +23,7 @@ var api = builder.AddDotnetProject(
     .WithExternalHttpEndpoints();
 
 // 3. Client (Blazor WASM): depends on and waits for API to pass /healthz.
-builder.AddDotnetProject(
+var client = builder.AddDotnetProject(
         "client",
         "../../Presentation/PocketMoney.Client/PocketMoney.Client.csproj",
         options => options.LaunchProfileName = "http")
@@ -31,5 +31,9 @@ builder.AddDotnetProject(
     .WaitFor(api)
     .WithHttpHealthCheck("/")
     .WithExternalHttpEndpoints();
+
+// Wire the client's HTTP endpoint into API's ClientBaseUrl so invitation links
+// generated under Aspire resolve to the orchestrated Blazor client (C5, L11).
+api.WithEnvironment("ClientBaseUrl", client.GetEndpoint("http"));
 
 builder.Build().Run();

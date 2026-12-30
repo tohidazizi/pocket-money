@@ -125,7 +125,13 @@ public class ChildLoginIntegrationTests
         var time = new FakeTimeProvider();
         var service = CreateService(time);
 
-        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout * 2; i++)
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
+            await service.LoginAsync(child.AccountId, "0000", client);
+
+        // M4: advance past the 5-minute lock so the next 3 failures reach tier 2 (15 min).
+        time.Advance(TimeSpan.FromMinutes(Constants.Lockout.FirstLockoutMinutes + 1));
+
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
             await service.LoginAsync(child.AccountId, "0000", client);
 
         var locked = await service.LoginAsync(child.AccountId, "1234", client);
@@ -142,7 +148,17 @@ public class ChildLoginIntegrationTests
         var time = new FakeTimeProvider();
         var service = CreateService(time);
 
-        for (var i = 0; i < Constants.Lockout.PermanentLockThreshold; i++)
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
+            await service.LoginAsync(child.AccountId, "0000", client);
+
+        time.Advance(TimeSpan.FromMinutes(Constants.Lockout.FirstLockoutMinutes + 1));
+
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
+            await service.LoginAsync(child.AccountId, "0000", client);
+
+        time.Advance(TimeSpan.FromMinutes(Constants.Lockout.SecondLockoutMinutes + 1));
+
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
             await service.LoginAsync(child.AccountId, "0000", client);
 
         var locked = await service.LoginAsync(child.AccountId, "1234", client);
@@ -152,6 +168,70 @@ public class ChildLoginIntegrationTests
         await using var db = _fixture.CreateContext();
         var reloaded = await db.Children.FirstAsync(c => c.Id == child.Id);
         reloaded.IsPermanentlyLocked.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Hammering_active_5_minute_lock_does_not_escalate_to_permanent_lock_and_recovers_after_expiry()
+    {
+        var child = await _fixture.SeedChildAsync("1234");
+        var time = new FakeTimeProvider();
+        var service = CreateService(time);
+
+        // 3 wrong attempts trigger the 5-minute timed lock.
+        for (var i = 0; i < Constants.Lockout.MaxFailedAttemptsPerLockout; i++)
+            await service.LoginAsync(child.AccountId, "0000", NewClient());
+
+        // Hammer 12 more times across rotating IPs while the 5-minute lock is active (M4).
+        for (var i = 0; i < 12; i++)
+        {
+            var duringLock = await service.LoginAsync(child.AccountId, "0000", NewClient());
+            duringLock.Should().BeOfType<ChildLoginResult.Locked>(
+                "attempts during an active timed lock must not escalate to permanent lock");
+        }
+
+        // Once the 5-minute lock expires, the child can still log in with the valid PIN.
+        time.Advance(TimeSpan.FromMinutes(Constants.Lockout.FirstLockoutMinutes + 1));
+        var afterExpiry = await service.LoginAsync(child.AccountId, "1234", NewClient());
+        afterExpiry.Should().BeOfType<ChildLoginResult.Success>();
+    }
+
+    [Fact]
+    public async Task Ip_ban_count_decays_after_quiet_period_and_malformed_inputs_do_not_trigger_ip_ban()
+    {
+        var client = NewClient();
+        var child = await _fixture.SeedChildAsync("1234");
+        var time = new FakeTimeProvider();
+        var service = CreateService(time);
+
+        // 15 malformed requests from the same IP: audited, but must NOT trigger an IP ban (M5).
+        for (var i = 0; i < Constants.IpBan.FailureThreshold + 5; i++)
+        {
+            var invalid = await service.LoginAsync("BAD", "12", client);
+            invalid.Should().BeOfType<ChildLoginResult.ValidationFailed>();
+        }
+
+        // Valid login from that same IP still succeeds immediately.
+        (await service.LoginAsync(child.AccountId, "1234", client))
+            .Should().BeOfType<ChildLoginResult.Success>();
+
+        // Trigger a first 1-day IP ban with 10 format-valid failures.
+        for (var i = 0; i < Constants.IpBan.FailureThreshold; i++)
+            await service.LoginAsync("ZZZZZ", "0000", client);
+
+        (await service.LoginAsync(child.AccountId, "1234", client))
+            .Should().BeOfType<ChildLoginResult.IpBanned>()
+            .Which.BannedUntil.Should().Be(time.GetUtcNow().AddDays(Constants.IpBan.FirstBanDays));
+
+        // Advance past the 1-day ban PLUS the 30-day quiet decay window (M5).
+        time.Advance(TimeSpan.FromDays(Constants.IpBan.FirstBanDays + Constants.IpBan.BanDecayDays + 1));
+
+        // Trigger another ban: BanCount must decay back to tier 1 (1 day), not tier 2 (7 days).
+        for (var i = 0; i < Constants.IpBan.FailureThreshold; i++)
+            await service.LoginAsync("ZZZZZ", "0000", client);
+
+        (await service.LoginAsync(child.AccountId, "1234", client))
+            .Should().BeOfType<ChildLoginResult.IpBanned>()
+            .Which.BannedUntil.Should().Be(time.GetUtcNow().AddDays(Constants.IpBan.FirstBanDays));
     }
 
     [Fact]
@@ -232,7 +312,7 @@ public class ChildLoginIntegrationTests
         await using (var setupDb = _fixture.CreateContext())
         {
             var entity = await setupDb.Children.SingleAsync(c => c.Id == child.Id);
-            entity.LockedUntil = DateTimeOffset.MaxValue;
+            entity.LockedUntil = null;
             entity.UnsuccessfulLoginAttempts = byte.MaxValue - 1;
             await setupDb.SaveChangesAsync();
         }
@@ -240,7 +320,11 @@ public class ChildLoginIntegrationTests
         var time = new FakeTimeProvider();
         var service = CreateService(time);
 
-        // Distinct IPs avoid tripping the per-IP ban while crossing byte.MaxValue.
+        // First wrong attempt reaches byte.MaxValue and locks permanently; subsequent
+        // attempts remain frozen at byte.MaxValue without wrapping to 0.
+        var first = await service.LoginAsync(child.AccountId, "0000", NewClient());
+        first.Should().BeOfType<ChildLoginResult.InvalidCredentials>();
+
         for (var i = 0; i < 6; i++)
         {
             var res = await service.LoginAsync(child.AccountId, "0000", NewClient());

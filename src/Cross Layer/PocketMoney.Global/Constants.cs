@@ -24,6 +24,12 @@ public static class Constants
     {
         /// <summary>SDS §9.2: invitation/parent email.</summary>
         public const int EmailMaxLength = 320;
+
+        /// <summary>Consecutive failed Parent Lock PIN verifications before cooldown (M9).</summary>
+        public const int MaxPinVerifyAttempts = 5;
+
+        /// <summary>Parent Lock PIN verification cooldown duration in minutes (M9).</summary>
+        public const int PinVerifyCooldownMinutes = 5;
     }
 
     public static class Invitation
@@ -76,7 +82,10 @@ public static class Constants
         public const byte PermanentLockThreshold = MaxFailedAttemptsPerLockout * 3; // 9 → permanent
     }
 
-    /// <summary>Global IP ban (NFR-4). IP bans apply app-wide; static assets/CDN are exempt.</summary>
+    /// <summary>
+    /// IP ban ladder for child login brute-force protection (NFR-4, SDS §3.3).
+    /// Enforced on child login; static assets/CDN and parent Firebase endpoints are exempt (M5).
+    /// </summary>
     public static class IpBan
     {
         public const byte FailureThreshold = 10;   // failures from one IP within the window
@@ -84,5 +93,8 @@ public static class Constants
         public const byte FirstBanDays = 1;        // 24 hours
         public const byte SecondBanDays = 7;       // 1 week
         public const byte ThirdBanDays = 30;       // 1 month
+
+        /// <summary>Quiet period after an expired ban after which <c>BanCount</c> decays back to 0 (M5).</summary>
+        public const int BanDecayDays = 30;
     }
 }

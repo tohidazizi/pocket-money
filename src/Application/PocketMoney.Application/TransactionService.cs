@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using PocketMoney.Application.Contract;
 using PocketMoney.Application.Model.Transactions;
 using PocketMoney.Domain.Entities;
@@ -23,7 +24,8 @@ internal static class TransactionMapper
 public sealed class TransactionService(
     PocketMoneyDbContext db,
     TimeProvider time,
-    ILedgerPushService ledgerPush) : ITransactionService
+    ILedgerPushService ledgerPush,
+    ILogger<TransactionService>? logger = null) : ITransactionService
 {
     /// <summary>
     /// Atomic CREDIT/DEBIT (SDS §4): pessimistic <c>FOR UPDATE</c> row lock
@@ -42,84 +44,107 @@ public sealed class TransactionService(
         if (!Enum.TryParse<TransactionType>(request.Type?.Trim(), ignoreCase: true, out var type))
             return new CreateTransactionResult.ValidationFailed("type must be CREDIT or DEBIT.");
 
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        TransactionDto committedDto;
+        decimal committedBalance;
+        Guid committedChildId;
+
+        await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct))
+        {
+            try
+            {
+                // Pessimistic row lock (SDS §4) — household-scoped, so a foreign
+                // or missing child is the same 404 (API Spec §1.3).
+                var child = await db.Children
+                    .FromSqlRaw(
+                        "SELECT * FROM children WHERE id = {0} AND household_id = {1} FOR UPDATE",
+                        request.ChildId, parent.HouseholdId)
+                    .SingleOrDefaultAsync(ct);
+
+                if (child is null)
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    return new CreateTransactionResult.NotFound();
+                }
+
+                var currency = CurrencyType.Parse(child.CurrencyKey);
+                if (currency is null)
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    return new CreateTransactionResult.ValidationFailed("Child has an unsupported currency.");
+                }
+
+                if (!InputValidation.IsValidTransactionAmount(request.Amount, currency.DecimalDigits))
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    return new CreateTransactionResult.ValidationFailed(
+                        $"amount must be > 0, ≤ {InputValidation.MaxTransactionAmount}, with at most {currency.DecimalDigits} fractional digits — values are rejected, never rounded.");
+                }
+
+                var reason = InputValidation.SanitizeReason(request.Reason ?? string.Empty);
+                if (reason.Length == 0 || reason.Length > Constants.Transaction.ReasonMaxLength)
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    return new CreateTransactionResult.ValidationFailed(
+                        $"reason must be 1–{Constants.Transaction.ReasonMaxLength} characters after sanitization.");
+                }
+
+                var newBalance = type == TransactionType.Credit
+                    ? child.CurrentBalance + request.Amount
+                    : child.CurrentBalance - request.Amount;
+
+                if (newBalance < 0)
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    return new CreateTransactionResult.NegativeBalance();
+                }
+
+                child.CurrentBalance = newBalance;
+
+                var transaction = new Transaction
+                {
+                    HouseholdId = child.HouseholdId,
+                    ChildId = child.Id,
+                    Type = type,
+                    CurrencyKey = currency.Key, // snapshot — history keeps its denomination (SDS §2.1.1)
+                    Amount = request.Amount,
+                    Reason = reason,
+                    RemainingAfter = newBalance,
+                    CreatorId = parentUid,
+                    CreatedAt = time.GetUtcNow(),
+                };
+                db.Transactions.Add(transaction);
+
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+
+                committedDto = TransactionMapper.ToDto(transaction);
+                committedBalance = newBalance;
+                committedChildId = child.Id;
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        // M2: Real-time push runs OUTSIDE the DB transaction try/catch with
+        // CancellationToken.None so a hub error or post-commit request abort
+        // never attempts RollbackAsync on a committed transaction or returns 500.
         try
         {
-            // Pessimistic row lock (SDS §4) — household-scoped, so a foreign
-            // or missing child is the same 404 (API Spec §1.3).
-            var child = await db.Children
-                .FromSqlRaw(
-                    "SELECT * FROM children WHERE id = {0} AND household_id = {1} FOR UPDATE",
-                    request.ChildId, parent.HouseholdId)
-                .SingleOrDefaultAsync(ct);
-
-            if (child is null)
-            {
-                await tx.RollbackAsync(ct);
-                return new CreateTransactionResult.NotFound();
-            }
-
-            var currency = CurrencyType.Parse(child.CurrencyKey);
-            if (currency is null)
-            {
-                await tx.RollbackAsync(ct);
-                return new CreateTransactionResult.ValidationFailed("Child has an unsupported currency.");
-            }
-
-            if (!InputValidation.IsValidTransactionAmount(request.Amount, currency.DecimalDigits))
-            {
-                await tx.RollbackAsync(ct);
-                return new CreateTransactionResult.ValidationFailed(
-                    $"amount must be > 0, ≤ {InputValidation.MaxTransactionAmount}, with at most {currency.DecimalDigits} fractional digits — values are rejected, never rounded.");
-            }
-
-            var reason = InputValidation.SanitizeReason(request.Reason ?? string.Empty);
-            if (reason.Length == 0 || reason.Length > Constants.Transaction.ReasonMaxLength)
-            {
-                await tx.RollbackAsync(ct);
-                return new CreateTransactionResult.ValidationFailed(
-                    $"reason must be 1–{Constants.Transaction.ReasonMaxLength} characters after sanitization.");
-            }
-
-            var newBalance = type == TransactionType.Credit
-                ? child.CurrentBalance + request.Amount
-                : child.CurrentBalance - request.Amount;
-
-            if (newBalance < 0)
-            {
-                await tx.RollbackAsync(ct);
-                return new CreateTransactionResult.NegativeBalance();
-            }
-
-            child.CurrentBalance = newBalance;
-
-            var transaction = new Transaction
-            {
-                HouseholdId = child.HouseholdId,
-                ChildId = child.Id,
-                Type = type,
-                CurrencyKey = currency.Key, // snapshot — history keeps its denomination (SDS §2.1.1)
-                Amount = request.Amount,
-                Reason = reason,
-                RemainingAfter = newBalance,
-                CreatorId = parentUid,
-                CreatedAt = time.GetUtcNow(),
-            };
-            db.Transactions.Add(transaction);
-
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-
-            // Real-time push AFTER commit (SDS §4, §7.2).
-            await ledgerPush.PushTransactionAsync(child.Id, newBalance, TransactionMapper.ToDto(transaction), ct);
-
-            return new CreateTransactionResult.Created(TransactionMapper.ToDto(transaction), newBalance);
+            await ledgerPush.PushTransactionAsync(committedChildId, committedBalance, committedDto, CancellationToken.None);
         }
-        catch
+        catch (Exception ex)
         {
-            await tx.RollbackAsync(ct);
-            throw;
+            logger?.LogWarning(
+                ex,
+                "Best-effort SignalR push failed after committing transaction {TransactionId} for child {ChildId}",
+                committedDto.Id,
+                committedChildId);
         }
+
+        return new CreateTransactionResult.Created(committedDto, committedBalance);
     }
 
     /// <summary>Parent view: whole household, optionally filtered to one child (API Spec §6.2).</summary>

@@ -7,17 +7,17 @@
    and the nextCursor:null stop rule (§12.3) — once exhausted, no further
    fetches until the timeline is reloaded from page 1. *@
 
-@if (_loading && _items.Count == 0)
-{
-    <div class="pm-empty">Loading timeline…</div>
-}
-else if (_items.Count == 0)
-{
-    <div class="pm-empty">@EmptyText</div>
-}
-else
-{
-    <div id="@_scrollId">
+<div id="@_scrollId">
+    @if (_loading && _items.Count == 0)
+    {
+        <div class="pm-empty">Loading timeline…</div>
+    }
+    else if (_items.Count == 0)
+    {
+        <div class="pm-empty">@EmptyText</div>
+    }
+    else
+    {
         <MudPaper Elevation="1" Class="pa-4 pm-surface-paper">
             @foreach (var row in _items)
             {
@@ -47,8 +47,8 @@ else
         {
             <div class="pm-empty">Loading more…</div>
         }
-    </div>
-}
+    }
+</div>
 
 @code {
     /// <summary>Fetches a page given the (opaque) cursor; null cursor = page 1.</summary>
@@ -61,6 +61,7 @@ else
     private bool _exhausted;
     private bool _loading;
     private bool _fetching;
+    private int _reloadVersion;
     private readonly string _scrollId = "pm-timeline-" + Guid.NewGuid().ToString("N")[..8];
     private DotNetObjectReference<TimelineList>? _self;
 
@@ -68,7 +69,8 @@ else
     {
         if (firstRender)
         {
-            await LoadPageAsync(null);
+            // L9: _scrollId wrapper always renders so watchScroll attaches even
+            // when page 1 starts empty and items arrive later via ReloadAsync/Prepend.
             _self = DotNetObjectReference.Create(this);
             try
             {
@@ -76,18 +78,21 @@ else
             }
             catch
             {
-                // TODO: log exception.
+                // Best-effort JS scroll observer attachment.
             }
+
+            await LoadPageAsync(null, forceReload: false);
         }
     }
 
-    /// <summary>Reloads from page 1 (resets the exhausted flag, SDS §12.3).</summary>
+    /// <summary>Reloads from page 1, superseding any in-flight fetch (SDS §12.3, L9).</summary>
     public async Task ReloadAsync()
     {
+        _reloadVersion++;
         _items.Clear();
         _nextCursor = null;
         _exhausted = false;
-        await LoadPageAsync(null);
+        await LoadPageAsync(null, forceReload: true);
     }
 
     /// <summary>Prepends a pushed transaction (SignalR, SDS §12.4).</summary>
@@ -101,29 +106,37 @@ else
     public async Task OnNearBottom()
     {
         if (_exhausted || _fetching || _loading) return;
-        await LoadPageAsync(_nextCursor);
+        await LoadPageAsync(_nextCursor, forceReload: false);
     }
 
-    private async Task LoadPageAsync(string? cursor)
+    private async Task LoadPageAsync(string? cursor, bool forceReload)
     {
-        if (_exhausted || _fetching) return;
+        if (!forceReload && (_exhausted || _fetching)) return;
+
+        var version = _reloadVersion;
         _fetching = true;
         _loading = true;
         StateHasChanged();
         try
         {
             var page = await FetchPage(cursor);
+
+            // L9: Ignore stale responses superseded by a newer ReloadAsync() call.
+            if (version != _reloadVersion) return;
+
             _items.AddRange(page.Items);
             _nextCursor = page.NextCursor;
-            // The server is the sole authority on "more exists" (SDS §12.3).
             if (page.NextCursor is null)
                 _exhausted = true;
         }
         finally
         {
-            _fetching = false;
-            _loading = false;
-            StateHasChanged();
+            if (version == _reloadVersion)
+            {
+                _fetching = false;
+                _loading = false;
+                StateHasChanged();
+            }
         }
     }
 
@@ -146,7 +159,7 @@ else
     public async ValueTask DisposeAsync()
     {
         try { await JS.InvokeVoidAsync("pmInterop.unwatchScroll", _scrollId); }
-        catch (JSDisconnectedException) { }
+        catch { }
         _self?.Dispose();
     }
 }

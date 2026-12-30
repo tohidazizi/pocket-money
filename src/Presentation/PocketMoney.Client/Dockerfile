@@ -24,7 +24,7 @@ COPY deploy/nginx/pm-config.template.json /usr/share/nginx/html/pm-config.json.t
 
 # Railway assigns a dynamic $PORT; envsubst renders both the nginx listen
 # port and the Blazor runtime config at container start.
-ENV PM_API_BASE=http://localhost:5199
+ENV PM_API_BASE=http://localhost:5156
 ENV PORT=80
 CMD ["/bin/sh", "-c", "envsubst '$PM_API_BASE' < /usr/share/nginx/html/pm-config.json.template > /usr/share/nginx/html/pm-config.json && envsubst '$PORT' < /etc/nginx/templates/client.conf.template > /etc/nginx/conf.d/default.conf && nginx -g 'daemon off;'"]
 

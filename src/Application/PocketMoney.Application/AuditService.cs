@@ -14,8 +14,10 @@ namespace PocketMoney.Application;
 /// commits (or rolls back) in the very same transaction as the mutation it
 /// describes. The calling service owns the unit of work.
 /// </summary>
-public sealed class AuditService(PocketMoneyDbContext db) : IAuditService
+public sealed class AuditService(PocketMoneyDbContext db, TimeProvider? time = null) : IAuditService
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     public void Log(
         Guid? householdId,
         string actorId,
@@ -32,6 +34,7 @@ public sealed class AuditService(PocketMoneyDbContext db) : IAuditService
             EventType = eventType,
             DetailsJson = details is null ? null : JsonSerializer.Serialize(details),
             IpAddress = ipAddress,
+            CreatedAt = _time.GetUtcNow(),
         });
     }
 }

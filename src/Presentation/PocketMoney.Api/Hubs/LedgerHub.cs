@@ -40,7 +40,15 @@ public sealed class LedgerHub(ILogger<LedgerHub> logger, PocketMoneyDbContext db
         var callerChildId = Context.User?.FindFirst(ChildJwtTokenIssuer.ClaimChildId)?.Value;
         if (callerChildId == id.ToString("D"))
         {
-            // The child themselves — always allowed for their own group.
+            var callerStamp = Context.User?.FindFirst(ChildJwtTokenIssuer.ClaimSecurityStamp)?.Value;
+            if (!Guid.TryParse(callerStamp, out var stamp) || stamp != child.SecurityStamp)
+            {
+                logger.LogInformation("SignalR JoinChildGroup rejected: stale security stamp for child {ChildId}", id);
+                Context.Abort();
+                return;
+            }
+
+            // The child themselves — allowed while security stamp remains valid (M1).
             await Groups.AddToGroupAsync(Context.ConnectionId, $"child_{id}");
             return;
         }

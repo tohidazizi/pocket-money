@@ -19,7 +19,7 @@ public sealed class SessionStore
     public SessionStore(IJSRuntime js, ILogger<SessionStore> logger)
         => (_js, _logger) = (js, logger);
 
-    public sealed record Session(string Role, string Token)
+    public sealed record Session(string Role, string? Token = null)
     {
         public const string RoleParent = "parent";
         public const string RoleChild = "child";
@@ -54,14 +54,17 @@ public sealed class SessionStore
         }
     }
 
-    public async Task SetParentAsync(string firebaseIdToken)
+    /// <summary>
+    /// Marks the active browser session as a parent session without persisting
+    /// the raw Firebase ID token in <c>localStorage</c> (L7 — Firebase SDK owns
+    /// parent token storage in IndexedDB).
+    /// </summary>
+    public async Task SetParentAsync(string? _ = null)
     {
         try
         {
-            // Child login clears any stored child session by replacement;
-            // parent login additionally clears the child session (UI Spec §3.4).
             await _js.InvokeVoidAsync("pmInterop.setItem", Key,
-                JsonSerializer.Serialize(new Session(Session.RoleParent, firebaseIdToken)));
+                JsonSerializer.Serialize(new Session(Session.RoleParent, null)));
         }
         catch (Exception ex)
         {

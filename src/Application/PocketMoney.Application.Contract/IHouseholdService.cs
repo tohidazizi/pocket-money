@@ -24,6 +24,19 @@ public interface IHouseholdService
     Task<DeleteHouseholdResult> DeleteAsync(string firebaseUid, string ipAddress, CancellationToken ct = default);
 
     Task<SetParentPinResult> SetMyPinAsync(string firebaseUid, string? currentPin, string? newPin, string ipAddress, CancellationToken ct = default);
+
+    Task<VerifyParentPinResult> VerifyMyPinAsync(string firebaseUid, string? pin, string ipAddress, CancellationToken ct = default);
+}
+
+/// <summary>
+/// Tracks consecutive failed Parent Lock PIN verifications per parent UID so
+/// idle-unlock cannot be brute-forced across all 10,000 4-digit PINs (M9).
+/// </summary>
+public interface IParentPinAttemptLimiter
+{
+    DateTimeOffset? GetLockedUntil(string parentUid, DateTimeOffset now);
+    DateTimeOffset? RecordFailure(string parentUid, DateTimeOffset now);
+    void Reset(string parentUid);
 }
 
 /// <summary>GET /household outcomes (API Spec §3.2, code review v01.1.0 C1).</summary>
@@ -63,4 +76,18 @@ public abstract record SetParentPinResult
     /// <summary>401 — currentPin does not match the stored hash.</summary>
     public sealed record InvalidCredentials : SetParentPinResult;
     public sealed record ParentUnknown : SetParentPinResult;
+}
+
+/// <summary>POST /household/parents/me/pin/verify outcomes (code review v01.1.0 M9).</summary>
+public abstract record VerifyParentPinResult
+{
+    public sealed record Ok : VerifyParentPinResult;
+    public sealed record ValidationFailed(string Detail) : VerifyParentPinResult;
+    /// <summary>401 — supplied PIN does not match the stored hash.</summary>
+    public sealed record InvalidCredentials : VerifyParentPinResult;
+    /// <summary>409 — parent has not configured a Parent Lock PIN yet.</summary>
+    public sealed record PinNotSet : VerifyParentPinResult;
+    /// <summary>423 — too many consecutive failed verification attempts; retry after <see cref="LockedUntil"/>.</summary>
+    public sealed record Locked(DateTimeOffset LockedUntil) : VerifyParentPinResult;
+    public sealed record ParentUnknown : VerifyParentPinResult;
 }

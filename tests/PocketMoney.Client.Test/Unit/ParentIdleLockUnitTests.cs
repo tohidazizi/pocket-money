@@ -156,6 +156,8 @@ public class ParentIdleLockUnitTests
         harness.State.Current.Should().Be(AppState.SessionKind.Parent);
         harness.State.IsParentLocked.Should().BeFalse();
         harness.Timer.IsRunning.Should().BeTrue();
+        // L7: pm_session stores only the parent role marker, never the raw Firebase JWT.
+        harness.Storage["pm_session"].Should().NotContain("firebase-jwt");
 
         var completed = await Task.WhenAny(lockedTcs.Task, Task.Delay(TimeSpan.FromSeconds(2)));
         completed.Should().BeSameAs(lockedTcs.Task, "inactivity timeout must lock an active parent session");
@@ -271,15 +273,15 @@ public class ParentIdleLockUnitTests
             FirebaseToken = "firebase-jwt",
             ApiHandler = async req =>
             {
-                if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath.EndsWith("/parents/me/pin"))
+                if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/parents/me/pin/verify"))
                 {
                     var body = await req.Content!.ReadAsStringAsync();
                     using var doc = JsonDocument.Parse(body);
-                    var current = doc.RootElement.GetProperty("currentPin").GetString();
-                    return current == expectedPin
+                    var candidate = doc.RootElement.GetProperty("pin").GetString();
+                    return candidate == expectedPin
                         ? JsonResponse(HttpStatusCode.OK, "{}")
                         : JsonResponse(HttpStatusCode.Unauthorized,
-                            """{"status":401,"title":"Invalid credentials","detail":"The current PIN is incorrect.","code":"invalid_credentials"}""");
+                            """{"status":401,"title":"Invalid credentials","detail":"Wrong Parent PIN.","code":"invalid_credentials"}""");
                 }
                 return JsonResponse(HttpStatusCode.NotFound, "{}");
             },
@@ -316,6 +318,48 @@ public class ParentIdleLockUnitTests
             nav.ToBaseRelativePath(nav.Uri).Should().BeEmpty();
         });
         harness.Storage.Should().NotContainKey(SessionStore.ParentLockedKey);
+    }
+
+    [Fact]
+    public async Task ParentIdleUnlock_surfaces_PinNotSet_and_Locked_errors_from_verify_endpoint()
+    {
+        var responseCode = "parent_pin_not_set";
+        using var harness = new ClientHarness
+        {
+            FirebaseToken = "firebase-jwt",
+            ApiHandler = _ => Task.FromResult(responseCode == "parent_pin_not_set"
+                ? JsonResponse(HttpStatusCode.Conflict,
+                    """{"status":409,"title":"Conflict","detail":"No Parent PIN is configured yet. Sign out and sign back in to set one.","code":"parent_pin_not_set"}""")
+                : JsonResponse((HttpStatusCode)423,
+                    """{"status":423,"title":"Too many attempts","detail":"Too many wrong Parent PIN attempts. Wait a few minutes or sign out.","code":"parent_pin_locked"}""")),
+        };
+
+        await harness.State.ParentLoginSucceededAsync();
+        await harness.State.LockParentAsync();
+
+        var cut = harness.Context.Render<ParentIdleUnlock>();
+
+        EnterPin(cut, "1234");
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("No Parent PIN is configured yet"));
+        harness.State.IsParentLocked.Should().BeTrue();
+
+        responseCode = "parent_pin_locked";
+        EnterPin(cut, "1234");
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("Too many wrong Parent PIN attempts"));
+        harness.State.IsParentLocked.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AcceptInvitation_page_forwards_token_query_to_parent_login_when_signed_out()
+    {
+        using var harness = new ClientHarness();
+        var nav = harness.Context.Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/invitations/accept?token=tok_abc123");
+
+        harness.Context.Render<PocketMoney.Client.Pages.AcceptInvitation>();
+
+        harness.State.PendingInviteToken.Should().Be("tok_abc123");
+        nav.ToBaseRelativePath(nav.Uri).Should().Be("login/parent?invite=tok_abc123");
     }
 
     private static void EnterPin(IRenderedComponent<ParentIdleUnlock> cut, string pin)

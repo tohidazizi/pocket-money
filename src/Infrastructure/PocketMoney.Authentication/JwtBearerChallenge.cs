@@ -34,6 +34,19 @@ public static class JwtBearerChallenge
 
     public static JwtBearerEvents ProblemDetailsEvents() => new()
     {
+        OnMessageReceived = context =>
+        {
+            // Browser WebSockets cannot send an Authorization header; SignalR
+            // passes the bearer JWT via ?access_token= on /hubs/* (M1).
+            if (string.IsNullOrEmpty(context.Request.Headers.Authorization)
+                && context.Request.Path.StartsWithSegments("/hubs")
+                && context.Request.Query.TryGetValue("access_token", out var accessToken)
+                && !string.IsNullOrWhiteSpace(accessToken))
+            {
+                context.Token = accessToken.ToString().Trim();
+            }
+            return Task.CompletedTask;
+        },
         OnChallenge = context =>
         {
             context.HandleResponse();

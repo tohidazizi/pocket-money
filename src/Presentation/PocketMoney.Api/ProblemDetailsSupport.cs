@@ -25,6 +25,9 @@ public static class ErrorCodes
     public const string InvitationExpired = "invitation_expired";
     public const string NegativeBalance = "negative_balance_not_acceptable";
     public const string EmailNotVerified = "email_not_verified";
+    public const string ParentPinNotSet = "parent_pin_not_set";
+    public const string ParentPinLocked = "parent_pin_locked";
+    public const string CurrencyPrecisionConflict = "currency_precision_conflict";
 }
 
 /// <summary>

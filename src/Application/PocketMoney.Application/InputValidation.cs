@@ -70,8 +70,10 @@ public static partial class InputValidation
             if (i + len < raw.Length && raw[i + len] == '\uFE0F')
                 seqLen += 1;
 
-            // Control characters: strip (SDS §9.2).
-            if (cp <= 0x1F || cp == 0x7F || cp is 0x200D or 0xFE0F)
+            // L10 + SDS §9.2: Strip C0 controls (U+0000–U+001F), DEL/C1 controls
+            // (U+007F–U+009F), ZWJ/VS-16, and bidirectional override/embedding/isolate
+            // format characters (U+061C, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069).
+            if (IsStrippedControlOrFormatCodepoint(cp))
             {
                 i += seqLen;
                 continue;
@@ -93,13 +95,31 @@ public static partial class InputValidation
         return sb.ToString().Trim();
     }
 
-    /// <summary>Emoji-ish codepoint ranges relevant to V1 input.</summary>
+    private static bool IsStrippedControlOrFormatCodepoint(int cp) =>
+        cp <= 0x1F
+        || cp is >= 0x7F and <= 0x9F
+        || cp is 0x061C or 0x200D or 0x200E or 0x200F or 0xFE0F
+        || cp is >= 0x202A and <= 0x202E
+        || cp is >= 0x2066 and <= 0x2069;
+
+    /// <summary>
+    /// Unicode emoji presentation &amp; pictograph blocks (UTS #51, L10).
+    /// Narrowed in BMP blocks so ordinary text symbols such as <c>✓</c> (U+2713),
+    /// <c>⬅</c> (U+2B05), and <c>⌘</c> (U+2318) are preserved while emoji
+    /// pictographs (<c>✅</c> U+2705, <c>👿</c> U+1F47F, etc.) are checked against
+    /// <see cref="WhitelistedReasonEmojis"/>.
+    /// </summary>
     private static bool IsEmojiCodepoint(int cp) =>
-        cp is >= 0x1F000 and <= 0x1FAFF   // pictographs, emoticons, symbols
-        or >= 0x2600 and <= 0x27BF        // misc symbols & dingbats (☀ ☺ ⚽ ✏ ❤ …)
-        or >= 0x2300 and <= 0x23FF        // misc technical (⏰ …)
-        or >= 0x2B00 and <= 0x2BFF        // stars/arrows used as emoji (⭐ …)
-        or >= 0x1F3FB and <= 0x1F3FF;     // skin-tone modifiers
+        cp is >= 0x1F000 and <= 0x1FAFF                       // supplementary pictographs, emoticons, symbols, skin-tones
+        || cp is >= 0x2600 and <= 0x26FF                      // misc symbols (☀ ☺ ⚽ …)
+        || cp is 0x231A or 0x231B or (>= 0x23E9 and <= 0x23FA)// watch, hourglass, media/alarm clocks (⏰ …; excludes ⌘ U+2318)
+        || cp is 0x2B50 or 0x2B55                             // ⭐ ⭕ (excludes plain arrows such as ⬅ U+2B05)
+        || cp is 0x2702 or 0x2705 or (>= 0x2708 and <= 0x270F)
+            or 0x2712 or 0x2714 or 0x2716 or 0x271D or 0x2721
+            or 0x2728 or 0x2733 or 0x2734 or 0x2744 or 0x2747
+            or 0x274C or 0x274E or (>= 0x2753 and <= 0x2755)
+            or 0x2757 or 0x2763 or 0x2764 or (>= 0x2795 and <= 0x2797)
+            or 0x27A1 or 0x27B0 or 0x27BF;                    // dingbat emoji (✅ ✏ ✨ ❌ ❤ …; excludes plain ✓ U+2713)
 
     /// <summary>Base codepoints of the whitelist, variation selectors excluded.</summary>
     private static readonly HashSet<int> WhitelistedReasonEmojis = BuildWhitelist();

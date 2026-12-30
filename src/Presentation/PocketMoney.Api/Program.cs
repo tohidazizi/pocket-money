@@ -19,7 +19,9 @@ using Serilog.Sinks.OpenTelemetry;
 var builder = WebApplication.CreateBuilder(args);
 
 // --- Aspire ServiceDefaults (OpenTelemetry, health checks, resilience, discovery) ---
-builder.AddServiceDefaults();
+// L11: Serilog owns the log pipeline and exports OTLP logs directly below, so skip
+// registering a redundant OpenTelemetryLoggerProvider on Microsoft.Extensions.Logging.
+builder.AddServiceDefaults(includeOpenTelemetryLoggerProvider: false);
 
 // --- Logging (SDS §1.5: Serilog + conditional Aspire OTLP export) ---
 builder.Host.UseSerilog((ctx, cfg) =>
@@ -49,7 +51,8 @@ builder.Host.UseSerilog((ctx, cfg) =>
                     var parts = pair.Split('=', 2);
                     if (parts.Length == 2)
                     {
-                        options.Headers[parts[0].Trim()] = parts[1].Trim();
+                        // L11: OTLP environment variable header values may be percent-encoded.
+                        options.Headers[parts[0].Trim()] = Uri.UnescapeDataString(parts[1].Trim());
                     }
                 }
             }
@@ -74,6 +77,7 @@ builder.EnrichNpgsqlDbContext<PocketMoneyDbContext>(settings =>
 // --- Application services ---
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<IChildTokenIssuer, ChildJwtTokenIssuer>();
+builder.Services.AddSingleton<IParentPinAttemptLimiter, ParentPinAttemptLimiter>();
 builder.Services.AddScoped<IChildAuthService, ChildAuthService>();
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IHouseholdService, HouseholdService>();
@@ -167,6 +171,18 @@ builder.Services.AddCors(options => options.AddPolicy("client", policy =>
         .AllowAnyMethod()));
 
 var app = builder.Build();
+
+// L4: Warn loudly in Production if CORS origins still resolve only to localhost defaults
+// without crashing an active deployment.
+if (app.Environment.IsProduction()
+    && clientOrigins.All(o => Uri.TryCreate(o, UriKind.Absolute, out var u)
+        && (string.Equals(u.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || u.Host is "127.0.0.1" or "::1")))
+{
+    app.Logger.LogWarning(
+        "Production CORS origins (Client:AllowedOrigins) point only to localhost ({Origins}). Configure Client__AllowedOrigins__0 for the deployed client URL.",
+        string.Join(", ", clientOrigins));
+}
 
 // --- D-2 (approved): migrations on startup, forward-only ---
 using (var scope = app.Services.CreateScope())

@@ -26,8 +26,15 @@
     public void SetValue(string value)
     {
         Array.Clear(_chars);
-        var v = (value ?? "").ToUpperInvariant();
-        for (var i = 0; i < Math.Min(5, v.Length); i++) _chars[i] = v[i];
+        if (string.IsNullOrEmpty(value)) return;
+
+        var box = 0;
+        foreach (var raw in value)
+        {
+            if (box >= 5) break;
+            if (TryNormalizeBase31Char(raw, out var normalized))
+                _chars[box++] = normalized;
+        }
     }
 
     private Task HandleInput(int idx, ChangeEventArgs e) =>
@@ -38,8 +45,7 @@
         if (input.Length == 0) { _chars[idx] = '\0'; }
         else
         {
-            var c = char.ToUpperInvariant(input[^1]);
-            if (!char.IsLetterOrDigit(c)) { _chars[idx] = '\0'; }
+            if (!TryNormalizeBase31Char(input[^1], out var c)) { _chars[idx] = '\0'; }
             else
             {
                 _chars[idx] = c;
@@ -47,6 +53,23 @@
             }
         }
         await OnChanged.InvokeAsync(Value);
+    }
+
+    /// <summary>
+    /// Maps common lookalikes (<c>O→0</c>, <c>I→1</c>) and accepts only valid
+    /// Base-31 characters (<see cref="PocketMoney.Global.Constants.Base31Alphabet"/>),
+    /// ignoring excluded letters (<c>S</c>, <c>U</c>, <c>Q</c>) before submit (M5).
+    /// </summary>
+    internal static bool TryNormalizeBase31Char(char raw, out char normalized)
+    {
+        var upper = char.ToUpperInvariant(raw);
+        normalized = upper switch
+        {
+            'O' => '0',
+            'I' => '1',
+            _ => upper,
+        };
+        return PocketMoney.Global.Constants.Base31Alphabet.Contains(normalized);
     }
 
     private async Task OnKeyDown(int idx, Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)

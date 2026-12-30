@@ -472,7 +472,7 @@ namespace PocketMoney.Persistence.Migrations
                     b.HasOne("PocketMoney.Domain.Entities.Parent", "Creator")
                         .WithMany()
                         .HasForeignKey("CreatorId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_transactions_parents_creator_id");
 

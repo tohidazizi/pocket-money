@@ -253,6 +253,24 @@ public class TestAuthSecurityTests
         }
     }
 
+    [Fact]
+    public async Task SignalR_ledger_hub_accepts_access_token_query_parameter_without_Authorization_header()
+    {
+        await using var factory = CreateFactory("Testing", testAuthEnabled: true);
+        using var client = factory.CreateClient();
+
+        var parentToken = await LoginTestParentAsync(client, $"hub-{Guid.NewGuid():N}@test.local");
+
+        // M1: Browser WebSocket handshakes pass ?access_token=... with no Authorization header.
+        using var unauthNegotiate = await client.PostAsync("/hubs/ledger/negotiate?negotiateVersion=1", content: null);
+        unauthNegotiate.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        using var authNegotiate = await client.PostAsync(
+            $"/hubs/ledger/negotiate?negotiateVersion=1&access_token={Uri.EscapeDataString(parentToken)}",
+            content: null);
+        authNegotiate.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static async Task<string> LoginTestParentAsync(HttpClient client, string email)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/test/auth/parent-login")

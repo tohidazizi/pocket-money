@@ -1,0 +1,35 @@
+@page "/invitations/accept"
+@inject AppState State
+@inject NavigationManager Nav
+
+@* Invitation acceptance entry point (C5): supports emailed links of the form
+   /invitations/accept?token=TOKEN (or ?invite=TOKEN), carrying the token into
+   the active parent session or forwarding to /login/parent?invite=TOKEN. *@
+
+<div class="pm-empty">Preparing your invitation…</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var token = (query["token"] ?? query["invite"])?.Trim();
+
+        await State.EnsureRestoredAsync();
+
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            State.PendingInviteToken = token;
+            if (State.Current == AppState.SessionKind.Parent)
+            {
+                Nav.NavigateTo("/parent", replace: true);
+                return;
+            }
+
+            Nav.NavigateTo($"/login/parent?invite={Uri.EscapeDataString(token)}", replace: true);
+            return;
+        }
+
+        Nav.NavigateTo(State.Current == AppState.SessionKind.Parent ? "/parent" : "/login/parent", replace: true);
+    }
+}

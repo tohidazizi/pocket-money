@@ -23,8 +23,8 @@
         <MudPaper Elevation="1" Class="pa-2 mt-4 pm-surface-paper">
             @foreach (var (accountId, entry) in _entries)
             {
-                <div class="pm-timeline-row @(entry.IsLocked ? "pm-cursor-default" : "pm-cursor-pointer")"
-                     @onclick="() => PickChild(accountId, entry)">
+                <div class="pm-timeline-row pm-cursor-pointer"
+                     @onclick="() => PickChild(accountId)">
                     <MudAvatar Color="Color.Secondary" Size="Size.Medium">
                         @entry.Name[..1].ToUpperInvariant()
                     </MudAvatar>
@@ -73,9 +73,10 @@
             Nav.NavigateTo("/");
     }
 
-    private void PickChild(string accountId, ChildrenHistoryStore.Entry entry)
+    private void PickChild(string accountId)
     {
-        if (entry.IsLocked) return; // locked = visible but not selectable (§3.1)
+        // Allow tapping even when a lock badge is cached locally so a child
+        // unlocked by a parent on another device can retry and clear the badge (M6).
         Nav.NavigateTo($"/login/child/{accountId}");
     }
 

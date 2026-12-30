@@ -28,8 +28,7 @@ window.pmInterop = {
   },
   upsertChildrenHistory(accountId, displayName, lockedUntil) {
     const h = this.getChildrenHistory();
-    const prev = h[accountId] || {};
-    h[accountId] = { name: displayName, lockedUntil: lockedUntil ?? prev.lockedUntil ?? null };
+    h[accountId] = { name: displayName, lockedUntil: lockedUntil ?? null };
     window.localStorage.setItem('pm_children_history', JSON.stringify(h));
   },
   setChildLocked(accountId, lockedUntil) {

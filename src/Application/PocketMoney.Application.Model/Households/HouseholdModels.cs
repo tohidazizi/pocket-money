@@ -63,4 +63,7 @@ public sealed record AcceptInvitationRequest(string? Token);
 /// <summary>PUT /household/parents/me/pin (API Spec §4.1).</summary>
 public sealed record SetParentPinRequest(string? CurrentPin, string? NewPin);
 
+/// <summary>POST /household/parents/me/pin/verify (code review v01.1.0 M9).</summary>
+public sealed record VerifyParentPinRequest(string? Pin);
+
 public sealed record AcceptInvitationResponse(Guid HouseholdId, string? DisplayName);

@@ -144,6 +144,46 @@ public static class HouseholdEndpoints
                 _ => throw new InvalidOperationException("Unhandled PIN result."),
             };
         });
+
+        // POST /household/parents/me/pin/verify (code review v01.1.0 M9)
+        group.MapPost("/parents/me/pin/verify", async (
+            HttpContext http, IHouseholdService households,
+            VerifyParentPinRequest request, CancellationToken ct) =>
+        {
+            var uid = FirebaseUid(http);
+            if (uid is null)
+                return Results.Problem(statusCode: StatusCodes.Status401Unauthorized,
+                    title: "Unauthorized", detail: "Token carries no user id.",
+                    extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.TokenInvalid });
+
+            return await households.VerifyMyPinAsync(uid, request.Pin, ClientIp(http), ct) switch
+            {
+                VerifyParentPinResult.Ok => Results.Ok(new { }),
+                VerifyParentPinResult.ValidationFailed v => ValidationProblem(v.Detail),
+                VerifyParentPinResult.InvalidCredentials => Results.Problem(
+                    statusCode: StatusCodes.Status401Unauthorized,
+                    title: "Invalid credentials",
+                    detail: "Wrong Parent PIN.",
+                    extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.InvalidCredentials }),
+                VerifyParentPinResult.PinNotSet => Conflict(
+                    ErrorCodes.ParentPinNotSet,
+                    "No Parent PIN is configured yet. Sign out and sign back in to set one."),
+                VerifyParentPinResult.Locked locked => Results.Problem(
+                    statusCode: StatusCodes.Status423Locked,
+                    title: "Too many attempts",
+                    detail: "Too many wrong Parent PIN attempts. Wait a few minutes or sign out.",
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = ErrorCodes.ParentPinLocked,
+                        ["lockedUntil"] = locked.LockedUntil,
+                    }),
+                VerifyParentPinResult.ParentUnknown => Results.Problem(
+                    statusCode: StatusCodes.Status404NotFound,
+                    title: "Not found", detail: "No parent record for this account.",
+                    extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.NotFound }),
+                _ => throw new InvalidOperationException("Unhandled PIN verify result."),
+            };
+        });
     }
 
     private static void MapInvitations(RouteGroupBuilder group)

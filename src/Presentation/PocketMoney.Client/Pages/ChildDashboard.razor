@@ -8,7 +8,11 @@
 @* Child dashboard (FR-C3): balance hero + own timeline. Real-time updates
    via SignalR OnBalanceUpdated (SDS §7.2). No parent affordances (§3.3). *@
 
-@if (State.ChildProfile is null)
+@if (_loadError is not null)
+{
+    <div class="pm-empty">@_loadError</div>
+}
+else if (State.ChildProfile is null)
 {
     <div class="pm-empty">Loading…</div>
 }
@@ -27,6 +31,7 @@ else
 
 @code {
     private TimelineList? _timeline;
+    private string? _loadError;
 
     protected override async Task OnInitializedAsync()
     {
@@ -52,6 +57,12 @@ else
             Nav.NavigateTo("/login/child");
             return;
         }
+        catch (ApiException ex)
+        {
+            // L9: Surface non-401 API failures cleanly instead of crashing the page.
+            _loadError = ex.Problem.Display;
+            return;
+        }
 
         // Real-time push (SDS §7.2). child_id comes from the child's own JWT.
         try
@@ -68,11 +79,54 @@ else
         }
     }
 
-    private void OnBalanceUpdated(decimal balance, string _)
+    private void OnBalanceUpdated(decimal balance, string payloadJson)
     {
-        if (State.ChildProfile is null) return;
-        State.SetChildProfile(State.ChildProfile with { CurrentBalance = balance });
-        _timeline?.ReloadAsync();
+        _ = InvokeAsync(async () =>
+        {
+            if (State.ChildProfile is null) return;
+
+            var updatedCurrency = TryExtractCurrencyChange(payloadJson) ?? State.ChildProfile.Currency;
+            State.SetChildProfile(State.ChildProfile with
+            {
+                CurrentBalance = balance,
+                Currency = updatedCurrency,
+            });
+
+            if (_timeline is not null)
+                await _timeline.ReloadAsync();
+        });
+    }
+
+    internal static CurrencyDto? TryExtractCurrencyChange(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+            return null;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return null;
+
+            // Currency-change push sends { "currencyKey": "..." } (no transaction "type" property),
+            // whereas transaction push sends a full TransactionDto (M1).
+            if (root.TryGetProperty("type", out _))
+                return null;
+
+            if (root.TryGetProperty("currencyKey", out var ck)
+                && ck.ValueKind == System.Text.Json.JsonValueKind.String
+                && CurrencyType.Parse(ck.GetString() ?? string.Empty) is { } parsed)
+            {
+                return CurrencyDto.From(parsed);
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Ignore malformed push payload.
+        }
+
+        return null;
     }
 
     private Task<TimelinePage> FetchTimelineAsync(string? cursor) =>

@@ -24,6 +24,13 @@ public sealed class TransactionConfiguration : IEntityTypeConfiguration<Transact
             .HasMaxLength(Constants.Transaction.ReasonMaxLength)
             .IsRequired();
 
+        // L5: Append-only ledger protection — removing a parent individually must never
+        // cascade-delete ledger rows (whole-household deletion in C4 removes transactions explicitly).
+        builder.HasOne(t => t.Creator)
+            .WithMany()
+            .HasForeignKey(t => t.CreatorId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         // Optimized query performance for child timeline (FR-C4, SDS §12 keyset paging).
         // created_at DESC for newest-first order; Id DESC as tiebreaker so rows
         // sharing a timestamp page without gaps or duplicates.

@@ -49,6 +49,8 @@ public abstract record ChangeCurrencyResult
 {
     public sealed record Changed(ChildCurrencyResponse Response) : ChangeCurrencyResult;
     public sealed record ValidationFailed(string Detail) : ChangeCurrencyResult;
+    /// <summary>409 — current balance has more decimal places than the target currency allows (M3, SDS §9.4).</summary>
+    public sealed record PrecisionConflict(string Detail) : ChangeCurrencyResult;
     public sealed record NotFound : ChangeCurrencyResult;
 }
 

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PocketMoney.Application.Contract;
 using PocketMoney.Domain.Entities;
 using PocketMoney.Global;
@@ -7,19 +8,25 @@ using PocketMoney.Persistence.Data;
 namespace PocketMoney.Application;
 
 /// <summary>
-/// Child login (FR-C1) implementing SDS §3.3: attempt audit, global IP ban
-/// ladder, child lockout ladder, 365-day token issue.
+/// Child login (FR-C1) implementing SDS §3.3: attempt audit, IP ban ladder,
+/// child lockout ladder, and 365-day token issue.
 ///
-/// Design decision (SDS §3.3 faithful reading): EVERY failed attempt — wrong
-/// PIN, unknown account, malformed input, or an attempt against an
-/// already-locked account — flows through <see cref="HandleFailedLoginAsync"/>
-/// (audit + IP-ban evaluation + ladder). Attempts during a lock therefore
-/// count: the ladder is cumulative failures, and a locked account cannot be
-/// hammered without tripping the IP ban (NFR-4). The lock check runs BEFORE
-/// PIN verification so a locked account leaks no PIN-correctness signal.
+/// Security invariants (SDS §3.3, API Spec §2.1, code review v01.1.0 C2/M4/M5):
+/// - Every attempt (valid, wrong PIN, unknown account, malformed, or against an
+///   already-locked account) is recorded in <c>login_attempts</c>.
+/// - Format-invalid inputs are audited without burning the shared-NAT IP ban
+///   budget (M5).
+/// - Attempts against an already-locked account still count toward the IP ban
+///   so hammering triggers a ban, but do NOT advance the child's lockout ladder
+///   while the lock is active (M4).
+/// - Lock state is checked BEFORE PIN verification (API Spec §2.1) so a locked
+///   account leaks no PIN-correctness signal, while unknown accounts run a
+///   dummy PBKDF2 verification to equalize 401 response timing (M4).
 /// </summary>
 public sealed class ChildAuthService : IChildAuthService
 {
+    private static readonly string DummyPinHash = PinHasher.Hash("0000");
+
     private readonly PocketMoneyDbContext _db;
     private readonly IChildTokenIssuer _tokenIssuer;
     private readonly TimeProvider _time;
@@ -53,37 +60,40 @@ public sealed class ChildAuthService : IChildAuthService
 
         if (!formatValid)
         {
-            // Invalid input is still an audited attempt (SDS §3.3).
-            await HandleFailedLoginAsync(rawAccountId, clientInfo, child: null, now, ct);
+            // Invalid input is audited (SDS §3.3) without burning the shared IP-ban budget (M5).
+            await HandleFailedLoginAsync(rawAccountId, clientInfo, child: null, now, countTowardIpBan: false, ct);
             return new ChildLoginResult.ValidationFailed("accountId must be a 5-character Base-31 code and pin must be exactly 4 digits.");
         }
 
         var child = await _db.Children.FirstOrDefaultAsync(c => c.AccountId == accountId, ct);
         if (child is null)
         {
-            // Unknown account: audited + IP ban ladder, but no child lockout ladder.
-            await HandleFailedLoginAsync(accountId!, clientInfo, child: null, now, ct);
+            // Equalize CPU work with real PIN verification so timing cannot distinguish
+            // unknown Base-31 Account IDs from wrong PINs (M4).
+            _ = PinHasher.Verify(pin!, DummyPinHash);
+            await HandleFailedLoginAsync(accountId!, clientInfo, child: null, now, countTowardIpBan: true, ct);
             return new ChildLoginResult.InvalidCredentials();
         }
 
         // Lock state BEFORE PIN verification — "a correct PIN would still fail
         // until the tier expires" (API Spec §2.1), and no PIN-correctness
-        // signal may leak from a locked account. Timed tiers expire on their
-        // own (SDS §3.4). The attempt still counts (design decision above).
+        // signal may leak from a locked account. Attempts during an active lock
+        // are audited and count toward the IP ban, without advancing the child
+        // lockout tier (M4).
         if (child.IsPermanentlyLocked)
         {
-            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, ct);
+            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, countTowardIpBan: true, ct);
             return new ChildLoginResult.PermanentlyLocked();
         }
         if (child.LockedUntil is { } lockedUntil && lockedUntil > now)
         {
-            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, ct);
+            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, countTowardIpBan: true, ct);
             return new ChildLoginResult.Locked(lockedUntil);
         }
 
         if (!PinHasher.Verify(pin!, child.PinHash))
         {
-            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, ct);
+            await HandleFailedLoginAsync(accountId!, clientInfo, child, now, countTowardIpBan: true, ct);
             return new ChildLoginResult.InvalidCredentials();
         }
 
@@ -97,16 +107,23 @@ public sealed class ChildAuthService : IChildAuthService
             CreatedAt = now,
         });
         child.UnsuccessfulLoginAttempts = 0;
+        child.LockedUntil = null;
         var token = _tokenIssuer.Issue(child.Id, child.HouseholdId, child.SecurityStamp);
         await _db.SaveChangesAsync(ct);
 
         return new ChildLoginResult.Success(token.Token, token.ExpiresAt, child.Id, child.AccountId, child.DisplayName);
     }
 
-    /// <summary>SDS §3.3: audit + global IP ban ladder + child lockout ladder.</summary>
-    private async Task HandleFailedLoginAsync(string accountId, ClientInfo clientInfo, Child? child, DateTimeOffset now, CancellationToken ct)
+    /// <summary>SDS §3.3: audit + IP ban ladder + child lockout ladder.</summary>
+    private async Task HandleFailedLoginAsync(
+        string accountId,
+        ClientInfo clientInfo,
+        Child? child,
+        DateTimeOffset now,
+        bool countTowardIpBan,
+        CancellationToken ct)
     {
-        // 1. Log attempt (accountId stored verbatim, even if invalid — audit requirement)
+        // 1. Log attempt (accountId stored verbatim, even if invalid — audit requirement).
         _db.LoginAttempts.Add(new LoginAttempt
         {
             AccountId = accountId,
@@ -116,64 +133,94 @@ public sealed class ChildAuthService : IChildAuthService
             CreatedAt = now,
         });
 
-        // 2. Check Global IP Ban threshold (NFR-4). The current attempt is not
-        //    persisted yet, so it is counted explicitly (+1) — the ban fires on
-        //    the threshold-th failure, not the one after it.
-        var windowStart = now.AddHours(-Constants.IpBan.FailureWindowHours);
-        var priorIpFailures = await _db.LoginAttempts
-            .CountAsync(l => l.IpAddress == clientInfo.IpAddress && !l.IsSuccessful && l.CreatedAt >= windowStart, ct);
-
-        if (priorIpFailures + 1 >= Constants.IpBan.FailureThreshold)
+        // 2. Check IP Ban threshold (NFR-4) for format-valid failures.
+        if (countTowardIpBan)
         {
-            var existingBan = await _db.IpBans.FirstOrDefaultAsync(b => b.IpAddress == clientInfo.IpAddress, ct);
-            var banCount = (existingBan?.BanCount ?? 0) + 1;
+            var windowStart = now.AddHours(-Constants.IpBan.FailureWindowHours);
+            var priorValidIpFailures = await _db.LoginAttempts
+                .Where(l => l.IpAddress == clientInfo.IpAddress && !l.IsSuccessful && l.CreatedAt >= windowStart)
+                .ToListAsync(ct);
 
-            var bannedUntil = banCount switch
-            {
-                1 => now.AddDays(Constants.IpBan.FirstBanDays),
-                2 => now.AddDays(Constants.IpBan.SecondBanDays),
-                _ => now.AddDays(Constants.IpBan.ThirdBanDays),
-            };
+            var validWindowFailures = priorValidIpFailures.Count(l => Base31Generator.IsValid(l.AccountId));
 
-            if (existingBan is not null)
+            if (validWindowFailures + 1 >= Constants.IpBan.FailureThreshold)
             {
-                existingBan.BanCount = banCount;
-                existingBan.BannedUntil = bannedUntil;
-                existingBan.UpdatedAt = now;
-            }
-            else
-            {
-                _db.IpBans.Add(new IpBan
+                var existingBan = await _db.IpBans.FirstOrDefaultAsync(b => b.IpAddress == clientInfo.IpAddress, ct);
+
+                // M5: decay BanCount back to 0 if the IP has remained clean for BanDecayDays
+                // since its previous ban expired.
+                var decayedPriorCount = existingBan is not null
+                    && existingBan.BannedUntil.AddDays(Constants.IpBan.BanDecayDays) > now
+                    ? existingBan.BanCount
+                    : 0;
+                var banCount = decayedPriorCount + 1;
+
+                var bannedUntil = banCount switch
                 {
-                    IpAddress = clientInfo.IpAddress,
-                    BanCount = banCount,
-                    BannedUntil = bannedUntil,
-                    CreatedAt = now,
-                });
+                    1 => now.AddDays(Constants.IpBan.FirstBanDays),
+                    2 => now.AddDays(Constants.IpBan.SecondBanDays),
+                    _ => now.AddDays(Constants.IpBan.ThirdBanDays),
+                };
+
+                if (existingBan is not null)
+                {
+                    existingBan.BanCount = banCount;
+                    existingBan.BannedUntil = bannedUntil;
+                    existingBan.UpdatedAt = now;
+                }
+                else
+                {
+                    _db.IpBans.Add(new IpBan
+                    {
+                        IpAddress = clientInfo.IpAddress,
+                        BanCount = banCount,
+                        BannedUntil = bannedUntil,
+                        CreatedAt = now,
+                    });
+                }
             }
         }
 
-        // 3. Child-specific lockout ladder (NFR-4): 3 → 5 min, 6 → 15 min, 9 → permanent
+        // 3. Child-specific lockout ladder (NFR-4): 3 → 5 min, 6 → 15 min, 9 → permanent.
         if (child is not null)
             ApplyLockoutLadder(child, now);
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // L2: A concurrent failed attempt from the same IP inserted the IpBan
+            // row first. Detach our duplicate Added IpBan so the LoginAttempt audit
+            // row and Child ladder state still persist without a 500.
+            foreach (var entry in _db.ChangeTracker.Entries<IpBan>()
+                         .Where(e => e.State == EntityState.Added).ToList())
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            await _db.SaveChangesAsync(ct);
+        }
     }
 
     /// <summary>
-    /// Advances the child lockout ladder by one failure.
+    /// Advances the child lockout ladder by one failure when the account is NOT
+    /// currently locked.
     ///
-    /// C2 (code review v01.1.0) invariants:
-    /// * The ladder only ever EXTENDS a lock — it never shortens one. A
-    ///   parent's manual lock (LockedUntil = MaxValue, counter untouched)
-    ///   or a longer tier already in force is never replaced by a shorter
-    ///   timed tier.
-    /// * The failure counter saturates at <see cref="byte.MaxValue"/>
-    ///   instead of wrapping to 0 (a wrap would replay the 3 → 5 min tier
-    ///   and downgrade a permanent lock).
+    /// C2 + M4 (code review v01.1.0) invariants:
+    /// * While any lock is active (permanent/manual lock or unexpired timed tier),
+    ///   the failure counter and lock timestamp are frozen (M4) — rapid hammering
+    ///   during a 5-minute lock cannot escalate to a permanent lock, and a manual
+    ///   lock is never shortened (C2).
+    /// * The ladder only ever extends a lock (<c>newLockedUntil &gt; current</c>),
+    ///   and the counter saturates at <see cref="byte.MaxValue"/> instead of wrapping.
     /// </summary>
     internal static void ApplyLockoutLadder(Child child, DateTimeOffset now)
     {
+        if (ChildService.IsLocked(child, now))
+            return;
+
         if (child.UnsuccessfulLoginAttempts < byte.MaxValue)
             child.UnsuccessfulLoginAttempts++;
 

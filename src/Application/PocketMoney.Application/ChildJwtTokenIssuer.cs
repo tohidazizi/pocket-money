@@ -24,8 +24,9 @@ public sealed class ChildJwtTokenIssuer : IChildTokenIssuer
 
     private readonly SymmetricSecurityKey _key;
     private readonly string _issuer;
+    private readonly TimeProvider _time;
 
-    public ChildJwtTokenIssuer(IConfiguration configuration)
+    public ChildJwtTokenIssuer(IConfiguration configuration, TimeProvider? time = null)
     {
         var secret = configuration["Jwt:Key"]
             ?? throw new InvalidOperationException("Missing configuration 'Jwt:Key' (SDS §1.4).");
@@ -34,11 +35,13 @@ public sealed class ChildJwtTokenIssuer : IChildTokenIssuer
 
         _key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         _issuer = configuration["Jwt:Issuer"] ?? "pocketmoney-api";
+        _time = time ?? TimeProvider.System;
     }
 
     public ChildToken Issue(Guid childId, Guid householdId, Guid securityStamp)
     {
-        var expiresAt = DateTimeOffset.UtcNow.AddDays(Constants.Child.TokenLifetimeDays);
+        var now = _time.GetUtcNow();
+        var expiresAt = now.AddDays(Constants.Child.TokenLifetimeDays);
 
         var token = new JwtSecurityToken(
             issuer: _issuer,
@@ -51,7 +54,7 @@ public sealed class ChildJwtTokenIssuer : IChildTokenIssuer
                 new Claim(ClaimHouseholdId, householdId.ToString("D")),
                 new Claim(ClaimSecurityStamp, securityStamp.ToString("D")),
             ],
-            notBefore: DateTime.UtcNow,
+            notBefore: now.UtcDateTime,
             expires: expiresAt.UtcDateTime,
             signingCredentials: new SigningCredentials(_key, SecurityAlgorithms.HmacSha256));
 

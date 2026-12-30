@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PocketMoney.Application.Contract;
 using PocketMoney.Application.Model.Households;
 using PocketMoney.Domain.Entities;
@@ -120,13 +121,47 @@ public sealed class InvitationService(
             return new AcceptInvitationResult.Accepted(
                 new AcceptInvitationResponse(household.Id, household.DisplayName));
         }
-        catch (DbUpdateException)
+        catch (PostgresException pgEx) when (pgEx.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation)
         {
-            // Serialization conflict with a concurrent acceptance, or a
-            // duplicate parent insert — the business outcome is "the slot is
-            // gone"; surface the conflict rather than a 500.
+            // L3: Serialization failures raised directly at CommitAsync throw
+            // PostgresException(40001) rather than DbUpdateException.
+            await SafeRollbackAsync(tx);
+            db.ChangeTracker.Clear();
+            return await ClassifyAcceptConflictAsync(firebaseUid, pgEx);
+        }
+        catch (DbUpdateException dbEx) when (dbEx.InnerException is PostgresException
+               {
+                   SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation,
+               } pgInner)
+        {
+            // L3: Distinguish duplicate parent PK (already_in_household) from
+            // serialization conflict on the household slot (parent_cap_reached).
+            await SafeRollbackAsync(tx);
+            db.ChangeTracker.Clear();
+            return await ClassifyAcceptConflictAsync(firebaseUid, pgInner);
+        }
+    }
+
+    private async Task<AcceptInvitationResult> ClassifyAcceptConflictAsync(string firebaseUid, PostgresException pgEx)
+    {
+        if (pgEx.SqlState == PostgresErrorCodes.UniqueViolation
+            || await db.Parents.AsNoTracking().AnyAsync(p => p.Id == firebaseUid, CancellationToken.None))
+        {
+            return new AcceptInvitationResult.AlreadyInHousehold();
+        }
+
+        return new AcceptInvitationResult.ParentCapReached();
+    }
+
+    private static async Task SafeRollbackAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx)
+    {
+        try
+        {
             await tx.RollbackAsync(CancellationToken.None);
-            return new AcceptInvitationResult.ParentCapReached();
+        }
+        catch
+        {
+            // Connection/transaction may already be rolled back by PostgreSQL on 40001.
         }
     }
 

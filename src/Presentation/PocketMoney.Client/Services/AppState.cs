@@ -157,7 +157,7 @@ public sealed class AppState : IDisposable
         await _sessions.SetParentLockedAsync(false);
         var token = await _firebase.GetIdTokenAsync();
         if (token is not null)
-            await _sessions.SetParentAsync(token);
+            await _sessions.SetParentAsync();
         await _inactivity.StartAsync();
         _inactivity.ResetTimer();
         Notify();

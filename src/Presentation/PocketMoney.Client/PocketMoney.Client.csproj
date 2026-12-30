@@ -11,6 +11,7 @@
        removes the USD/EUR/... record types and the currency dropdowns are empty. -->
   <ItemGroup>
     <TrimmerRootAssembly Include="PocketMoney.Global" />
+    <InternalsVisibleTo Include="PocketMoney.Client.Test" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../PocketMoney.Shared/PocketMoney.Shared.csproj" />

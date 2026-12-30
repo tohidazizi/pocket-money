@@ -1,5 +1,7 @@
+using System.Data;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PocketMoney.Application.Contract;
 using PocketMoney.Application.Model.Common;
 using PocketMoney.Application.Model.Children;
@@ -38,34 +40,62 @@ public sealed class ChildService(
         }
 
         var householdId = parent.HouseholdId;
-        var childCount = await db.Children.CountAsync(c => c.HouseholdId == householdId, ct);
-        if (childCount >= Constants.Child.ChildrenMax)
-            return new CreateChildResult.ChildrenMaxReached();
 
-        var household = await db.Households.FirstAsync(h => h.Id == householdId, ct);
-
-        // Initial random PIN — returned ONLY in this creation response (SDS §7.1).
-        var initialPin = RandomNumberGenerator.GetInt32(0, 10_000).ToString("D4");
-
-        var child = new Child
+        // L2: Lock the household row inside a transaction so concurrent child
+        // creations for the same household serialize against ChildrenMax, and
+        // retry on a rare concurrent AccountId unique-index collision (23505).
+        for (var attempt = 0; attempt < AccountIdRetries; attempt++)
         {
-            AccountId = await GenerateUniqueAccountIdAsync(ct),
-            HouseholdId = householdId,
-            DisplayName = displayName,
-            PinHash = PinHasher.Hash(initialPin),
-            CurrencyKey = household.DefaultCurrencyKey, // inherits (SDS §7.1)
-            CreatorId = parentUid,
-            CreatedAt = time.GetUtcNow(),
-        };
-        db.Children.Add(child);
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
 
-        audit.Log(householdId, parentUid, ActorType.Parent, AuditEventType.ChildCreated,
-            new { child.AccountId, child.DisplayName }, ipAddress);
-        await db.SaveChangesAsync(ct);
+            var household = await db.Households
+                .FromSqlRaw("SELECT * FROM households WHERE id = {0} FOR UPDATE", householdId)
+                .SingleAsync(ct);
 
-        return new CreateChildResult.Created(new CreateChildResponse(
-            child.Id, child.AccountId, child.DisplayName, initialPin,
-            child.CurrencyKey, child.CurrentBalance));
+            var childCount = await db.Children.CountAsync(c => c.HouseholdId == householdId, ct);
+            if (childCount >= Constants.Child.ChildrenMax)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                return new CreateChildResult.ChildrenMaxReached();
+            }
+
+            // Initial random PIN — returned ONLY in this creation response (SDS §7.1).
+            var initialPin = RandomNumberGenerator.GetInt32(0, 10_000).ToString("D4");
+
+            var child = new Child
+            {
+                AccountId = await GenerateUniqueAccountIdAsync(ct),
+                HouseholdId = householdId,
+                DisplayName = displayName,
+                PinHash = PinHasher.Hash(initialPin),
+                CurrencyKey = household.DefaultCurrencyKey, // inherits (SDS §7.1)
+                CreatorId = parentUid,
+                CreatedAt = time.GetUtcNow(),
+            };
+            db.Children.Add(child);
+
+            audit.Log(householdId, parentUid, ActorType.Parent, AuditEventType.ChildCreated,
+                new { child.AccountId, child.DisplayName }, ipAddress);
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+
+                return new CreateChildResult.Created(new CreateChildResponse(
+                    child.Id, child.AccountId, child.DisplayName, initialPin,
+                    child.CurrencyKey, child.CurrentBalance));
+            }
+            catch (DbUpdateException ex) when (attempt + 1 < AccountIdRetries
+                   && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                db.ChangeTracker.Clear();
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Could not persist a unique child Account ID after {AccountIdRetries} attempts.");
     }
 
     public async Task<ChildActionResult> ResetPinAsync(
@@ -135,6 +165,15 @@ public sealed class ChildService(
         if (child is null)
             return new ChangeCurrencyResult.NotFound();
 
+        // M3 + SDS §9.4 ("rejected, never rounded"): refuse a currency change
+        // when the carried-over balance has fractional digits beyond the target
+        // currency's DecimalDigits (otherwise the remainder could never be debited).
+        if (decimal.Round(child.CurrentBalance, currency.DecimalDigits) != child.CurrentBalance)
+        {
+            return new ChangeCurrencyResult.PrecisionConflict(
+                $"Current balance ({child.CurrentBalance}) has more decimal places than {currency.Key} allows ({currency.DecimalDigits}). Settle the fractional remainder before changing currency.");
+        }
+
         // Balance carries over numerically — no conversion (API Spec §5.4).
         // Past ledger rows keep their snapshotted currency (SDS §4).
         child.CurrencyKey = currency.Key;
@@ -144,9 +183,18 @@ public sealed class ChildService(
         await db.SaveChangesAsync(ct);
 
         // Balance unchanged, new denomination — the child dashboard must
-        // re-render the carried-over balance (SDS §7.2).
+        // re-render the carried-over balance (SDS §7.2). Best-effort post-commit (M2).
         if (ledgerPush is not null)
-            await ledgerPush.PushCurrencyChangedAsync(child.Id, child.CurrentBalance, currency.Key, ct);
+        {
+            try
+            {
+                await ledgerPush.PushCurrencyChangedAsync(child.Id, child.CurrentBalance, currency.Key, CancellationToken.None);
+            }
+            catch
+            {
+                // Best-effort push; DB change is already committed.
+            }
+        }
 
         return new ChangeCurrencyResult.Changed(new ChildCurrencyResponse(
             CurrencyDto.From(currency), child.CurrentBalance));

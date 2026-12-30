@@ -1,8 +1,7 @@
 @* Parent inactivity-lock modal (FR-P6, UI Spec §4): the ONLY purpose of the
-   Parent Lock PIN. Unlocks the idle-locked parent surface; verified against
-   the stored hash via PUT /parents/me/pin (set-to-self — V1 has no dedicated
-   verify endpoint). Includes a Sign out escape hatch (C3) when the parent
-   forgot their PIN or has not configured one yet. *@
+   Parent Lock PIN. Unlocks the idle-locked parent surface via the read-only
+   POST /household/parents/me/pin/verify endpoint (M9). Includes a Sign out
+   escape hatch (C3) when the parent forgot their PIN or has not configured one. *@
 @inject AppState State
 @inject PocketMoneyApiClient Api
 @inject NavigationManager Nav

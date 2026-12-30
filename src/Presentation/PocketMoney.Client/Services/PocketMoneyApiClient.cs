@@ -89,15 +89,21 @@ public sealed class PocketMoneyApiClient
         PutAsync<SetParentPinRequest>(_endpoints.Household + "/parents/me/pin", request, bearer, ct);
 
     /// <summary>
-    /// Verifies the Parent Lock PIN for idle-unlock by setting the PIN to
-    /// itself. There is no dedicated verify endpoint in V1 (API Spec §4.1);
-    /// a 401 invalid_credentials means the PIN is wrong.
+    /// Verifies the Parent Lock PIN for idle-unlock via the dedicated read-only
+    /// verification endpoint (<c>POST /household/parents/me/pin/verify</c>, M9).
+    /// Returns <c>false</c> on <c>401 invalid_credentials</c>; throws
+    /// <see cref="ApiException"/> for rate-limit lockouts (<c>423</c>) or when
+    /// no PIN has been set yet (<c>409 parent_pin_not_set</c>).
     /// </summary>
     public async Task<bool> VerifyParentPinAsync(string bearer, string pin, CancellationToken ct = default)
     {
         try
         {
-            await SetParentPinAsync(bearer, new SetParentPinRequest(pin, pin), ct);
+            await PostAsync<VerifyParentPinRequest, JsonElement>(
+                _endpoints.Household + "/parents/me/pin/verify",
+                new VerifyParentPinRequest(pin),
+                bearer,
+                ct);
             return true;
         }
         catch (ApiException ex) when (ex.Code == "invalid_credentials")

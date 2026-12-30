@@ -37,7 +37,8 @@ public static class TimelineCursor
             if (!Guid.TryParse(raw[(sep + 1)..], out var id))
                 return null;
 
-            return (createdAt, id);
+            // L1: Normalize non-UTC offsets to UTC so Npgsql timestamp with time zone queries never throw 500.
+            return (createdAt.ToUniversalTime(), id);
         }
         catch
         {

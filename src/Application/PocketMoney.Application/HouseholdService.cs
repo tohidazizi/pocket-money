@@ -18,8 +18,10 @@ namespace PocketMoney.Application;
 public sealed class HouseholdService(
     PocketMoneyDbContext db,
     IAuditService audit,
-    TimeProvider time) : IHouseholdService
+    TimeProvider time,
+    IParentPinAttemptLimiter? pinAttemptLimiter = null) : IHouseholdService
 {
+    private readonly IParentPinAttemptLimiter _pinLimiter = pinAttemptLimiter ?? new ParentPinAttemptLimiter();
     public async Task<GetHouseholdResult> GetOrCreateAsync(
         string firebaseUid, string? email, bool emailVerified, string ipAddress, CancellationToken ct = default)
     {
@@ -39,15 +41,18 @@ public sealed class HouseholdService(
             if (invitation is not null && !emailVerified)
                 return new GetHouseholdResult.EmailNotVerified();
 
-            parent = await AutoRegisterAsync(firebaseUid, email, invitation, now, ipAddress, ct);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             try
             {
+                parent = await AutoRegisterAsync(firebaseUid, email, invitation, now, ipAddress, ct);
                 await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
             }
             catch (DbUpdateException)
             {
                 // Concurrent auto-registration for the same Firebase UID: the
-                // PK on parents.id rejects the second insert. Reload and serve.
+                // PK on parents.id rejects the second insert. Rollback, reload, and serve.
+                await tx.RollbackAsync(CancellationToken.None);
                 db.ChangeTracker.Clear();
                 parent = await db.Parents.FirstAsync(p => p.Id == firebaseUid, ct);
             }
@@ -91,11 +96,21 @@ public sealed class HouseholdService(
 
         if (invitation is not null)
         {
-            var parentCount = await db.Parents.CountAsync(p => p.HouseholdId == invitation.HouseholdId, ct);
-            if (parentCount < Constants.MaxParentsPerHousehold)
+            // L2: Lock the inviting household row and re-check acceptance + parent cap
+            // inside the transaction so concurrent auto-joins cannot exceed MaxParents.
+            var lockedHousehold = await db.Households
+                .FromSqlRaw("SELECT * FROM households WHERE id = {0} FOR UPDATE", invitation.HouseholdId)
+                .SingleOrDefaultAsync(ct);
+
+            await db.Entry(invitation).ReloadAsync(ct);
+            if (lockedHousehold is not null && !invitation.IsAccepted && invitation.ExpiresAt > now)
             {
-                invitation.IsAccepted = true;
-                invitedHousehold = await db.Households.FirstAsync(h => h.Id == invitation.HouseholdId, ct);
+                var parentCount = await db.Parents.CountAsync(p => p.HouseholdId == invitation.HouseholdId, ct);
+                if (parentCount < Constants.MaxParentsPerHousehold)
+                {
+                    invitation.IsAccepted = true;
+                    invitedHousehold = lockedHousehold;
+                }
             }
         }
 
@@ -157,7 +172,7 @@ public sealed class HouseholdService(
     public async Task<DeleteHouseholdResult> DeleteAsync(
         string firebaseUid, string ipAddress, CancellationToken ct = default)
     {
-        var parent = await db.Parents.FirstOrDefaultAsync(p => p.Id == firebaseUid, ct);
+        var parent = await db.Parents.AsNoTracking().FirstOrDefaultAsync(p => p.Id == firebaseUid, ct);
         if (parent is null)
             return new DeleteHouseholdResult.ParentUnknown();
 
@@ -168,21 +183,32 @@ public sealed class HouseholdService(
             .Where(p => p.HouseholdId == householdId)
             .OrderBy(p => p.CreatedAt).ThenBy(p => p.Id)
             .Select(p => p.Id)
-            .FirstAsync(ct);
+            .FirstOrDefaultAsync(ct);
+        if (ownerId is null)
+            return new DeleteHouseholdResult.ParentUnknown();
         if (ownerId != firebaseUid)
             return new DeleteHouseholdResult.OwnerOnly();
 
-        // Audit row has no FK to households, so it survives the deletion
-        // (FR-P1: audit_logs persist). Logged BEFORE the delete so it commits
-        // in the same transaction.
-        audit.Log(householdId, firebaseUid, ActorType.Parent, AuditEventType.HouseholdDeleted, ipAddress: ipAddress);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // Physical deletion of the tenant subtree (SDS §10). invitations →
-        // parents is Restrict, so invitations go first; parents/children/
-        // transactions cascade from the household delete.
-        await db.HouseholdInvitations.Where(i => i.HouseholdId == householdId).ExecuteDeleteAsync(ct);
-        await db.Households.Where(h => h.Id == householdId).ExecuteDeleteAsync(ct);
+        // Audit row has no FK to households, so it survives the deletion
+        // (FR-P1: audit_logs persist). Saved inside the explicit transaction
+        // so the audit entry and physical subtree deletion commit atomically (C4).
+        audit.Log(householdId, firebaseUid, ActorType.Parent, AuditEventType.HouseholdDeleted, ipAddress: ipAddress);
         await db.SaveChangesAsync(ct);
+
+        // Physical deletion of the tenant subtree in explicit FK-safe order
+        // (SDS §10, C4): children.creator_id -> parents and invitations ->
+        // parents are ON DELETE RESTRICT, so dependents must be removed
+        // before parents and the household row.
+        await db.Transactions.Where(t => t.HouseholdId == householdId).ExecuteDeleteAsync(ct);
+        await db.Children.Where(c => c.HouseholdId == householdId).ExecuteDeleteAsync(ct);
+        await db.HouseholdInvitations.Where(i => i.HouseholdId == householdId).ExecuteDeleteAsync(ct);
+        await db.Parents.Where(p => p.HouseholdId == householdId).ExecuteDeleteAsync(ct);
+        await db.Households.Where(h => h.Id == householdId).ExecuteDeleteAsync(ct);
+
+        await tx.CommitAsync(ct);
+        db.ChangeTracker.Clear();
 
         return new DeleteHouseholdResult.Deleted();
     }
@@ -216,8 +242,39 @@ public sealed class HouseholdService(
         parent.ParentPinHash = PinHasher.Hash(newPin!);
         audit.Log(parent.HouseholdId, firebaseUid, ActorType.Parent, AuditEventType.ParentPinChanged, ipAddress: ipAddress);
         await db.SaveChangesAsync(ct);
+        _pinLimiter.Reset(firebaseUid);
 
         return new SetParentPinResult.Ok();
+    }
+
+    public async Task<VerifyParentPinResult> VerifyMyPinAsync(
+        string firebaseUid, string? pin, string ipAddress, CancellationToken ct = default)
+    {
+        var parent = await db.Parents.AsNoTracking().FirstOrDefaultAsync(p => p.Id == firebaseUid, ct);
+        if (parent is null)
+            return new VerifyParentPinResult.ParentUnknown();
+
+        var now = time.GetUtcNow();
+        if (_pinLimiter.GetLockedUntil(firebaseUid, now) is { } activeLock)
+            return new VerifyParentPinResult.Locked(activeLock);
+
+        pin = pin?.Trim();
+        if (!InputValidation.IsValidPin(pin))
+            return new VerifyParentPinResult.ValidationFailed("pin must be exactly 4 digits.");
+
+        if (parent.ParentPinHash.Length == 0)
+            return new VerifyParentPinResult.PinNotSet();
+
+        if (!PinHasher.Verify(pin!, parent.ParentPinHash))
+        {
+            if (_pinLimiter.RecordFailure(firebaseUid, now) is { } lockedUntil)
+                return new VerifyParentPinResult.Locked(lockedUntil);
+
+            return new VerifyParentPinResult.InvalidCredentials();
+        }
+
+        _pinLimiter.Reset(firebaseUid);
+        return new VerifyParentPinResult.Ok();
     }
 
     // ------------------------------------------------------------------
@@ -233,8 +290,8 @@ public sealed class HouseholdService(
             .OrderBy(p => p.CreatedAt).ThenBy(p => p.Id)
             .ToListAsync(ct);
 
-        // Owner = earliest Parent.CreatedAt (SDS §2.3).
-        var ownerId = parents[0].Id;
+        // Owner = earliest Parent.CreatedAt (SDS §2.3); L8 guard against concurrent delete.
+        var ownerId = parents.Count > 0 ? parents[0].Id : callerUid;
 
         var pendingInvitations = await db.HouseholdInvitations
             .Where(i => i.HouseholdId == householdId && !i.IsAccepted && i.ExpiresAt > now)
@@ -247,10 +304,13 @@ public sealed class HouseholdService(
             .OrderBy(c => c.CreatedAt)
             .ToListAsync(ct);
 
+        var fallbackCurrency = CurrencyType.Parse(CurrencyType.PointKey)!;
+        var defaultCurrency = CurrencyType.Parse(household.DefaultCurrencyKey) ?? fallbackCurrency;
+
         return new HouseholdResponse(
             household.Id,
             household.DisplayName,
-            CurrencyDto.From(CurrencyType.Parse(household.DefaultCurrencyKey)!),
+            CurrencyDto.From(defaultCurrency),
             Constants.MaxParentsPerHousehold,
             pendingInvitations,
             household.CreatedAt,
@@ -258,9 +318,10 @@ public sealed class HouseholdService(
             children.Select(c =>
             {
                 var timedLock = c.LockedUntil is { } until && !c.IsPermanentlyLocked && until > now;
+                var childCurrency = CurrencyType.Parse(c.CurrencyKey) ?? fallbackCurrency;
                 return new ChildSummaryDto(
                     c.Id, c.AccountId, c.DisplayName,
-                    CurrencyDto.From(CurrencyType.Parse(c.CurrencyKey)!),
+                    CurrencyDto.From(childCurrency),
                     c.CurrentBalance,
                     Locked: c.IsPermanentlyLocked || timedLock,
                     LockedUntil: timedLock ? c.LockedUntil : null);
