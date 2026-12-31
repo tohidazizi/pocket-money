@@ -39,7 +39,7 @@ public class TestAuthSecurityTests
         {
             builder.UseEnvironment(environmentName);
             // UseSetting injects host configuration BEFORE Program.cs reads builder.Configuration.
-            builder.UseSetting("ConnectionStrings:PocketMoney", DatabaseFixture.GetConnectionString());
+            builder.UseSetting("ConnectionStrings:PocketMoney", _fixture.ConnectionString);
             builder.UseSetting("Jwt:Key", "test-child-jwt-key-at-least-32-bytes-0123456789");
             builder.UseSetting("Jwt:Issuer", "pocketmoney-api");
             builder.UseSetting("Firebase:ProjectId", FirebaseProjectId);

@@ -16,23 +16,6 @@ jobs:
     name: API build & test
     runs-on: ubuntu-latest
 
-    # Ephemeral Postgres for integration tests (CI doc §3.2).
-    # Credentials match tests/PocketMoney.Api.Test/DatabaseFixture.cs.
-    # Version matches local dev (Aspire) and Railway production (postgres:18).
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: "postgres"
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
     steps:
       - uses: actions/checkout@v4
 
@@ -45,9 +28,9 @@ jobs:
       - name: Build (Release)
         run: dotnet build PocketMoney.slnx -c Release --no-restore
 
-      # Unit tests + integration tests against the service-container Postgres.
-      # The Api.Test fixture drops/creates pocketmoney_test and applies EF
-      # migrations itself — fresh schema per run, no seed state.
+      # Unit tests + integration tests. PocketMoney.Api.Test starts an ephemeral
+      # postgres:18 container via Testcontainers.PostgreSQL (matching Aspire and
+      # Railway production) and applies EF migrations automatically.
       # Playwright E2E tests (Category=E2E) require a running client+API and
       # browser binaries and are executed separately against a live environment.
       - name: Test

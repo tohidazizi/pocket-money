@@ -22,11 +22,11 @@ The system SHALL support a `TestAuth` authentication flow strictly inside the en
 - **THEN** it intercepts `pm-config.json` per browser context to enable `testAuth`, while manual browser visits to `pm-config.json` continue using real Firebase Authentication
 
 ### Requirement: Tiered Automated Test Suites and CI Gate
-The repository SHALL organize tests into `PocketMoney.Global.Test`, `PocketMoney.Application.Test`, `PocketMoney.Api.Test` (real PostgreSQL), and `PocketMoney.Client.Test` (bUnit + Playwright E2E tagged `[Trait("Category", "E2E")]`), and `.github/workflows/ci.yml` SHALL build and run all non-E2E tests (`--filter "Category!=E2E"`) against a `postgres:18` service container and publish the Blazor WASM client before Railway deployment.
+The repository SHALL organize tests into `PocketMoney.Global.Test`, `PocketMoney.Application.Test`, `PocketMoney.Api.Test` (real PostgreSQL), and `PocketMoney.Client.Test` (bUnit + Playwright E2E tagged `[Trait("Category", "E2E")]`), and `.github/workflows/ci.yml` SHALL build and run all non-E2E tests (`--filter "Category!=E2E"`) against an ephemeral `postgres:18` container managed by `Testcontainers.PostgreSQL` and publish the Blazor WASM client before Railway deployment.
 
 #### Scenario: CI validates API, Application, Global, and bUnit tests without requiring live browsers
 - **WHEN** a push or pull request targets `main`
-- **THEN** GitHub Actions restores, builds Release, runs `dotnet test PocketMoney.slnx -c Release --no-build --nologo --filter "Category!=E2E"` against `postgres:18`, and publishes `PocketMoney.Client`
+- **THEN** GitHub Actions restores, builds Release, runs `dotnet test PocketMoney.slnx -c Release --no-build --nologo --filter "Category!=E2E"` against a Testcontainers-managed `postgres:18` container, and publishes `PocketMoney.Client`
 
 #### Scenario: Playwright E2E suite executes without silent skips
 - **WHEN** `dotnet test tests/PocketMoney.Client.Test --filter "Category=E2E"` runs against a live local or test client + API

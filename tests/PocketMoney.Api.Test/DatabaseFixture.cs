@@ -1,72 +1,56 @@
 using Microsoft.EntityFrameworkCore;
 using PocketMoney.Persistence.Data;
+using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace PocketMoney.Api.Test;
 
 /// <summary>
-/// Shared fixture: one dedicated Postgres database on the dev instance,
-/// wiped + migrated fresh for each test run (CI/CD doc §3.2 — CI uses a
-/// service container; locally the Windows Docker Postgres on :5432).
+/// Shared fixture: spins up an ephemeral <c>postgres:18</c> container via
+/// <c>Testcontainers.PostgreSQL</c> (matching local Aspire and Railway production)
+/// and applies EF Core migrations once per test run.
 ///
-/// The database name is MACHINE-scoped (MACHINE_NAME suffix): the repo is
-/// exercised from both Windows and WSL against the same Docker Postgres,
-/// and a hardcoded name meant one side's `DROP DATABASE ... WITH (FORCE)`
-/// severed the other side's live test connections mid-run ("I/O operation
-/// aborted" Npgsql exceptions). Override with POCKETMONEY_TEST_DB when an
-/// isolated database is wanted (CI).
+/// Works identically locally (Windows, WSL, macOS) and in GitHub Actions CI
+/// without relying on a pre-existing database on port 5432 or touching Aspire's
+/// local dev volume. Set <c>POCKETMONEY_TEST_CONNECTION</c> to point at an
+/// explicit external PostgreSQL instance if desired.
 /// </summary>
 public sealed class DatabaseFixture : IAsyncLifetime
 {
-    public static string GetConnectionString()
-    {
-        var database = Environment.GetEnvironmentVariable("POCKETMONEY_TEST_DB");
-        if (string.IsNullOrWhiteSpace(database))
-        {
-            // Strip anything outside [a-z0-9_] — WSL MACHINE_NAME can carry
-            // hyphens (e.g. "Tohid-Laptop") which are invalid unquoted SQL.
-            var suffix = new string((Environment.MachineName ?? "local")
-                .ToLowerInvariant()
-                .Select(c => char.IsLetterOrDigit(c) ? c : '_')
-                .ToArray())
-                .Trim('_');
-            if (suffix.Length == 0) suffix = "local";
-            database = $"pocketmoney_test_{suffix}";
-        }
-        return $"Host=localhost;Port=5432;Database={database};Username=postgres;Password=postgres";
-    }
+    private PostgreSqlContainer? _container;
 
-    private const string AdminConnectionString =
-        "Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=postgres";
+    public string ConnectionString { get; private set; } = string.Empty;
 
     public async Task InitializeAsync()
     {
-        var connectionString = GetConnectionString();
-        var database = new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Database!;
-
-        var options = new DbContextOptionsBuilder<PocketMoneyDbContext>()
-            .UseNpgsql(connectionString).UseSnakeCaseNamingConvention().Options;
-
-        await using var admin = new Npgsql.NpgsqlConnection(AdminConnectionString);
-        await admin.OpenAsync();
-
-        await using (var drop = new Npgsql.NpgsqlCommand(
-            $"DROP DATABASE IF EXISTS {database} WITH (FORCE)", admin))
+        var externalConnection = Environment.GetEnvironmentVariable("POCKETMONEY_TEST_CONNECTION");
+        if (!string.IsNullOrWhiteSpace(externalConnection))
         {
-            await drop.ExecuteNonQueryAsync();
+            ConnectionString = externalConnection;
         }
-        await using (var create = new Npgsql.NpgsqlCommand($"CREATE DATABASE {database}", admin))
+        else
         {
-            await create.ExecuteNonQueryAsync();
+            _container = new PostgreSqlBuilder("postgres:18")
+                .WithDatabase("pocketmoney_test")
+                .WithUsername("postgres")
+                .WithPassword("postgres")
+                .Build();
+
+            await _container.StartAsync();
+            ConnectionString = _container.GetConnectionString();
         }
 
-        await using var db = new PocketMoneyDbContext(options);
+        await using var db = CreateContext();
         await db.Database.MigrateAsync();
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync()
+    {
+        if (_container is not null)
+            await _container.DisposeAsync();
+    }
 
     public PocketMoneyDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<PocketMoneyDbContext>()
-            .UseNpgsql(GetConnectionString()).UseSnakeCaseNamingConvention().Options);
+            .UseNpgsql(ConnectionString).UseSnakeCaseNamingConvention().Options);
 }
