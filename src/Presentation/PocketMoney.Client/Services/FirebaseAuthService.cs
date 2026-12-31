@@ -20,6 +20,9 @@ public sealed class FirebaseAuthService : IAsyncDisposable
     public async Task<FirebaseUser> SignInWithEmailAsync(string email, string password) =>
         await _js.InvokeAsync<FirebaseUser>("pmFirebase.signInWithEmail", email, password);
 
+    public async Task<FirebaseUser> CreateAccountWithEmailAsync(string email, string password) =>
+        await _js.InvokeAsync<FirebaseUser>("pmFirebase.createAccountWithEmail", email, password);
+
     public async Task<FirebaseUser> SignInWithGoogleAsync() =>
         await _js.InvokeAsync<FirebaseUser>("pmFirebase.signInWithGoogle");
 

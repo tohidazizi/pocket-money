@@ -10,7 +10,7 @@
 <MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="py-6">
     <div class="pm-centered">
         <span class="material-symbols-outlined pm-icon-login-parent">verified_user</span>
-        <MudText Typo="Typo.h3" Class="mt-2">Parent Login</MudText>
+        <MudText Typo="Typo.h3" Class="mt-2">@(_isRegisterMode ? "Create Parent Account" : "Parent Login")</MudText>
         @if (_inviteToken is not null)
         {
             <MudChip T="string" Color="Color.Info" Size="Size.Small" Class="mt-1">You're joining via an invitation</MudChip>
@@ -25,6 +25,18 @@
                   AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.Visibility : Icons.Material.Outlined.VisibilityOff)"
                   OnAdornmentClick="() => _showPassword = !_showPassword"
                   Disabled="@_busy" />
+    @if (_isRegisterMode)
+    {
+        <MudTextField @bind-Value="_confirmPassword" Label="Confirm password" Variant="Variant.Outlined" Class="mt-3"
+                      InputType="_showConfirmPassword ? InputType.Text : InputType.Password"
+                      Adornment="Adornment.End"
+                      AdornmentIcon="@(_showConfirmPassword ? Icons.Material.Outlined.Visibility : Icons.Material.Outlined.VisibilityOff)"
+                      OnAdornmentClick="() => _showConfirmPassword = !_showConfirmPassword"
+                      Disabled="@_busy" />
+        <MudText Typo="Typo.caption" Class="pm-muted mt-1 d-block">
+            We'll send a verification email so you can join invited households.
+        </MudText>
+    }
 
     @if (_error is not null)
     {
@@ -32,13 +44,30 @@
     }
 
     <MudStack Spacing="3" Class="mt-5">
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true"
-                   OnClick="SignInEmailAsync" Disabled="@_busy">Sign in</MudButton>
+        @if (_isRegisterMode)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true"
+                       OnClick="CreateAccountEmailAsync" Disabled="@_busy">Create account</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true"
+                       OnClick="SignInEmailAsync" Disabled="@_busy">Sign in</MudButton>
+        }
         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Large" FullWidth="true"
                    OnClick="SignInGoogleAsync" Disabled="@_busy">
             <span class="material-symbols-outlined mr-2 pm-icon-google">g_translate</span>
             Continue with Google
         </MudButton>
+        <div class="d-flex align-center justify-center">
+            <MudText Typo="Typo.body2" Class="pm-muted">
+                @(_isRegisterMode ? "Already have an account?" : "Don't have an account?")
+            </MudText>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                       OnClick="ToggleMode" Disabled="@_busy">
+                @(_isRegisterMode ? "Sign in" : "Create account")
+            </MudButton>
+        </div>
         <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="GoLanding">Back</MudButton>
     </MudStack>
 </MudContainer>
@@ -46,9 +75,12 @@
 @code {
     private string _email = "";
     private string _password = "";
+    private string _confirmPassword = "";
     private string? _error;
     private bool _busy;
     private bool _showPassword;
+    private bool _showConfirmPassword;
+    private bool _isRegisterMode;
     private string? _inviteToken;
 
     protected override void OnInitialized()
@@ -69,6 +101,34 @@
             return;
         }
         await SignInAsync(() => Firebase.SignInWithEmailAsync(_email.Trim(), _password));
+    }
+
+    private void ToggleMode()
+    {
+        _isRegisterMode = !_isRegisterMode;
+        _error = null;
+        _confirmPassword = "";
+    }
+
+    private async Task CreateAccountEmailAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_email) || string.IsNullOrWhiteSpace(_password))
+        {
+            _error = "Enter your email and password.";
+            return;
+        }
+        if (_password.Length < 6)
+        {
+            _error = "Password must be at least 6 characters.";
+            return;
+        }
+        if (_password != _confirmPassword)
+        {
+            _error = "Passwords do not match.";
+            return;
+        }
+        await SignInAsync(() => Firebase.CreateAccountWithEmailAsync(_email.Trim(), _password));
     }
 
     private Task SignInGoogleAsync() => SignInAsync(Firebase.SignInWithGoogleAsync);
@@ -105,6 +165,10 @@
         if (msg.Contains("auth/invalid-credential") || msg.Contains("auth/wrong-password")
             || msg.Contains("auth/user-not-found") || msg.Contains("auth/invalid-email"))
             return "Wrong email or password.";
+        if (msg.Contains("auth/email-already-in-use"))
+            return "An account with this email already exists. Try signing in instead.";
+        if (msg.Contains("auth/weak-password"))
+            return "Password must be at least 6 characters.";
         if (msg.Contains("auth/popup-closed-by-user") || msg.Contains("auth/cancelled-popup-request"))
             return "The Google sign-in window was closed before finishing.";
         if (msg.Contains("auth/popup-blocked"))

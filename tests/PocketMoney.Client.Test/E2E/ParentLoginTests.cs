@@ -196,4 +196,82 @@ public class ParentLoginTests
             "unverified invitee must be rejected by C1 and must not see Protected Family");
         bodyText.Should().NotContain("Protected Family");
     }
+
+    [Fact(DisplayName = "P11: Create account mode preserves ?invite=TOKEN and rejects mismatched passwords")]
+    public async Task ParentLogin_CreateAccountMode_PreservesInviteAndRejectsMismatch()
+    {
+        await using var ctx = await _pw.NewContextAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
+        await _pw.GotoAsync(page, "/login/parent?invite=test-token-456");
+        await page.Locator("input[type=email]").WaitForAsync(new() { Timeout = 15000 });
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.Locator("text=Create Parent Account").WaitForAsync(new() { Timeout = 10000 });
+
+        var bodyText = await page.InnerTextAsync("body");
+        bodyText.Should().Contain("You're joining via an invitation");
+        bodyText.Should().Contain("Confirm password");
+
+        var emailInput = page.Locator("input[type=email]");
+        var passwordInputs = page.Locator("input[type=password]");
+        await emailInput.FillAsync("newparent@example.com");
+        await passwordInputs.Nth(0).FillAsync("secret123");
+        await passwordInputs.Nth(1).FillAsync("mismatch123");
+        await passwordInputs.Nth(1).BlurAsync();
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.Locator("text=Passwords do not match.").WaitForAsync(new() { Timeout = 10000 });
+        page.Url.Should().Contain("/login/parent");
+    }
+
+    [Fact(DisplayName = "P12: Create account mode rejects passwords shorter than 6 characters")]
+    public async Task ParentLogin_CreateAccountMode_ShortPasswordShowsError()
+    {
+        await using var ctx = await _pw.NewContextAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
+        await _pw.GotoAsync(page, "/login/parent");
+        await page.Locator("input[type=email]").WaitForAsync(new() { Timeout = 15000 });
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.Locator("text=Create Parent Account").WaitForAsync(new() { Timeout = 10000 });
+
+        var emailInput = page.Locator("input[type=email]");
+        var passwordInputs = page.Locator("input[type=password]");
+        await emailInput.FillAsync("shortpwd@example.com");
+        await passwordInputs.Nth(0).FillAsync("12345");
+        await passwordInputs.Nth(1).FillAsync("12345");
+        await passwordInputs.Nth(1).BlurAsync();
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.Locator("text=Password must be at least 6 characters.").WaitForAsync(new() { Timeout = 10000 });
+        page.Url.Should().Contain("/login/parent");
+    }
+
+    [Fact(DisplayName = "P13: Successful registration — new parent creates account and reaches onboarding")]
+    public async Task ParentLogin_CreateAccount_ValidCredentials_EntersOnboarding()
+    {
+        await using var ctx = await _pw.NewContextAsync();
+        var page = await PlaywrightFixture.NewPageAsync(ctx);
+        var email = _pw.NewUniqueEmail("register");
+
+        await _pw.GotoAsync(page, "/login/parent");
+        await page.Locator("input[type=email]").WaitForAsync(new() { Timeout = 15000 });
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.Locator("text=Create Parent Account").WaitForAsync(new() { Timeout = 10000 });
+
+        var emailInput = page.Locator("input[type=email]");
+        var passwordInputs = page.Locator("input[type=password]");
+        await emailInput.FillAsync(email);
+        await passwordInputs.Nth(0).FillAsync(_pw.Api.ParentPassword);
+        await passwordInputs.Nth(1).FillAsync(_pw.Api.ParentPassword);
+        await passwordInputs.Nth(1).BlurAsync();
+
+        await page.Locator("button:has-text('Create account')").ClickAsync(new() { Force = true });
+        await page.WaitForURLAsync("**/parent", new() { Timeout = 25000 });
+
+        var dialog = page.Locator(".mud-dialog");
+        await dialog.WaitForAsync(new() { Timeout = 15000 });
+        (await dialog.InnerTextAsync()).Should().Contain("Household settings");
+    }
 }

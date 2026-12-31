@@ -135,6 +135,22 @@ globalThis.pmFirebase = (() => {
       return _userShape(cred.user);
     },
 
+    // Email/password registration. Resolves with { uid, displayName, email }.
+    async createAccountWithEmail(email, password) {
+      await ensureInit();
+      if (testAuthConfig) {
+        return await this.signInWithEmail(email, password);
+      }
+
+      const cred = await auth.createUserWithEmailAndPassword(email, password);
+      if (cred.user && typeof cred.user.sendEmailVerification === 'function') {
+        cred.user.sendEmailVerification().catch(() => {
+          // Best-effort verification email; do not block sign-in.
+        });
+      }
+      return _userShape(cred.user);
+    },
+
     // Google popup sign-in. Resolves with { uid, displayName, email }.
     async signInWithGoogle() {
       await ensureInit();
