@@ -2,11 +2,12 @@ using Aspire.Hosting.Dotnet;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// 1. Database: managed PostgreSQL 16 container with persistent local volume.
+// 1. Database: managed PostgreSQL 18 container with version-scoped persistent local volume
+//    (PG 18+ mounts /var/lib/postgresql automatically when WithImageTag precedes WithDataVolume).
 //    Resource name "PocketMoney" injects ConnectionStrings__PocketMoney into API.
 var postgres = builder.AddPostgres("postgres")
-    .WithImageTag("16")
-    .WithDataVolume("pocketmoney-postgres-data")
+    .WithImageTag("18")
+    .WithDataVolume("pocketmoney-postgres18-data")
     .WithLifetime(ContainerLifetime.Persistent);
 
 var db = postgres.AddDatabase("PocketMoney", databaseName: "pocketmoney_dev");

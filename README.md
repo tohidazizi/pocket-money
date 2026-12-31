@@ -8,14 +8,14 @@ Pocket Money is a lightweight digital banking experience built for families. Par
 
 The platform is engineered around **simplicity, trust, and shared-device safety**. Every transaction is stored in an immutable, append-only PostgreSQL ledger with atomic balance updates (`FOR UPDATE` row locking) and instant SignalR broadcasts. Children sign in effortlessly using a 5-character Base-31 Account ID and a 4-digit PIN backed by revocable 365-day tokens, while parents sign in via Firebase Authentication and stay protected on shared family devices with a persistent 5-minute inactivity Parent PIN lock.
 
-Under the hood, Pocket Money is built with **.NET 11**, **ASP.NET Core Minimal APIs**, **Blazor WebAssembly** (MudBlazor v9 "Ledger Paper" Material Design 3 theme), **Entity Framework Core 11 + PostgreSQL 16**, and **.NET Aspire 17** for one-command local orchestration and OpenTelemetry observability.
+Under the hood, Pocket Money is built with **.NET 11**, **ASP.NET Core Minimal APIs**, **Blazor WebAssembly** (MudBlazor v9 "Ledger Paper" Material Design 3 theme), **Entity Framework Core 11 + PostgreSQL 18**, and **.NET Aspire 17** for one-command local orchestration and OpenTelemetry observability.
 
 ## Quick Start
 
 ### Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download) (`11.0.101`, pinned in [global.json](global.json))
-- [Docker](https://www.docker.com/) (for the managed PostgreSQL 16 container)
+- [Docker](https://www.docker.com/) (for the managed PostgreSQL 18 container)
 
 ### Run Locally (Shortest Path via .NET Aspire)
 
@@ -25,7 +25,7 @@ cd pocket-money
 dotnet run --project src/Orchestration/PocketMoney.AppHost
 ```
 
-Aspire automatically starts **PostgreSQL 16** (with a persistent local volume), launches **PocketMoney.Api** (`http://localhost:5156`, applying EF Core migrations on startup), starts the **Blazor WASM Client** (`http://localhost:5117`), and opens the **Aspire Dashboard** for logs, traces, and metrics.
+Aspire automatically starts **PostgreSQL 18** (with the version-scoped `pocketmoney-postgres18-data` persistent local volume mounted at `/var/lib/postgresql`), launches **PocketMoney.Api** (`http://localhost:5156`, applying EF Core migrations on startup), starts the **Blazor WASM Client** (`http://localhost:5117`), and opens the **Aspire Dashboard** for logs, traces, and metrics.
 
 ### Run Tests
 

@@ -15,7 +15,7 @@ The Pocket-Money platform is designed as a decoupled, multi-tenant web applicati
 * **Frontend:** Blazor WebAssembly (.NET 11) + MudBlazor v9
 * **Backend:** ASP.NET 11 Minimal APIs & SignalR Hubs
 * **Orchestration & Observability (Local):** `.NET Aspire 17` (`PocketMoney.AppHost`, `PocketMoney.ServiceDefaults`), OpenTelemetry, and conditional Serilog OTLP export
-* **Database:** PostgreSQL 16+ via Entity Framework Core 11 (Npgsql)
+* **Database:** PostgreSQL 18+ via Entity Framework Core 11 (Npgsql)
 * **Authentication:** Firebase Authentication (Parents) + Custom 365-day JWT Issuer (Children) + strictly non-Production Test Auth for E2E testing
 * **Email Service:** SendGrid (for second parent invitation delivery; `LoggingInvitationEmailDispatcher` logs raw token in `Development` only)
 
@@ -43,7 +43,7 @@ The Pocket-Money platform is designed as a decoupled, multi-tenant web applicati
 ```text
 ├── src/
 │   ├── Orchestration/
-│   │    ├── PocketMoney.AppHost/              # .NET Aspire 17 local orchestrator (postgres:16 -> api -> client)
+│   │    ├── PocketMoney.AppHost/              # .NET Aspire 17 local orchestrator (postgres:18 -> api -> client)
 │   │    └── PocketMoney.ServiceDefaults/      # OpenTelemetry, health checks, resilience, service discovery
 │   │
 │   ├── Cross Layer/

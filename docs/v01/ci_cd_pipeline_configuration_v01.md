@@ -37,9 +37,9 @@ Principles:
 
 | Environment | Where | Purpose | Database |
 | --- | --- | --- | --- |
-| Local | `.NET Aspire 17` (`PocketMoney.AppHost`) or manual `dotnet run` | Development + Aspire Dashboard (OTLP traces, metrics, Serilog logs) | Managed `postgres:16` container (`pocketmoney-postgres-data` persistent volume) |
-| CI | GitHub Actions runner | Build & non-E2E tests on every push/PR | Ephemeral `postgres:16` service container |
-| Production | Railway | Deployed app (`api`, `postgres`, `client`) | Railway Postgres plugin (managed) |
+| Local | `.NET Aspire 17` (`PocketMoney.AppHost`) or manual `dotnet run` | Development + Aspire Dashboard (OTLP traces, metrics, Serilog logs) | Managed `postgres:18` container (`pocketmoney-postgres18-data` persistent volume mounted at `/var/lib/postgresql`) |
+| CI | GitHub Actions runner | Build & non-E2E tests on every push/PR | Ephemeral `postgres:18` service container |
+| Production | Railway | Deployed app (`api`, `postgres`, `client`) | Railway Postgres plugin (`ghcr.io/railwayapp-templates/postgres-ssl:18`) |
 
 V1 ships with a **single Railway environment (production)**. A staging environment (cloned Railway environment) is a post-V1 option, not a V1 cost.
 
@@ -56,7 +56,7 @@ One workflow file: `.github/workflows/ci.yml`.
 
 | Job | Steps | Notes |
 | --- | --- | --- |
-| `api` | checkout → setup-dotnet (version from `global.json`) → `dotnet restore` → `dotnet build -c Release` → `dotnet test --filter "Category!=E2E"` | Runs Global, Application unit, PostgreSQL API integration, Production-safety (`TestAuthSecurityTests`), and Client bUnit tests against an ephemeral `postgres:16` service container. Playwright E2E tests (`Category=E2E`) execute separately against a live non-Production client+API using server-gated Test Auth. |
+| `api` | checkout → setup-dotnet (version from `global.json`) → `dotnet restore` → `dotnet build -c Release` → `dotnet test --filter "Category!=E2E"` | Runs Global, Application unit, PostgreSQL API integration, Production-safety (`TestAuthSecurityTests`), and Client bUnit tests against an ephemeral `postgres:18` service container. Playwright E2E tests (`Category=E2E`) execute separately against a live non-Production client+API using server-gated Test Auth. |
 | `client` | checkout → setup-dotnet → `dotnet publish PocketMoney.Client -c Release` | Proves the Blazor WASM app compiles and publishes. Published artifacts are uploaded as workflow artifacts for traceability. |
 
 Quality gates (both jobs must pass before Railway may deploy):

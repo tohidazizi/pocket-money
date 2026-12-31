@@ -29,7 +29,7 @@ Two human actors (Parent = administrator, Child = viewer) interact with one web 
  └──────────────────────────────┬───────────────────────────────────────┘
                                 │ SQL (EF Core / Npgsql)
                       ┌─────────▼─────────┐
-                      │   PostgreSQL 16+  │
+                      │   PostgreSQL 18+  │
                       └───────────────────┘
 ```
 
@@ -75,7 +75,7 @@ Dependency direction: Presentation → Core ← Infrastructure; Global reference
 └──────────────────────────────┬─────────────────────────────────┘
                                │ Npgsql
                      ┌─────────▼─────────┐
-                     │   PostgreSQL 16+  │
+                     │   PostgreSQL 18+  │
                      └───────────────────┘
 
   CROSS-LAYER: PocketMoney.Global (enums, constants, helpers)
@@ -140,14 +140,14 @@ Pessimistic row locking inside a DB transaction serializes concurrent writes fro
 ```text
  ┌───────────────┐      ┌───────────────────────┐      ┌──────────────────┐
  │ Static hosting│      │ API hosting           │      │ Managed          │
- │ + CDN         │      │ (container / app svc) │      │ PostgreSQL 16+   │
+ │ + CDN         │      │ (container / app svc) │      │ PostgreSQL 18+   │
  │ Blazor WASM   ├─────►│ ASP.NET API + SignalR ├─────►│ + automated      │
  │ bundle        │      │ single instance (MVP) │      │ backups          │
  └───────────────┘      └───────────────────────┘      └──────────────────┘
         Firebase Auth and SendGrid are external SaaS — nothing to operate.
 ```
 
-MVP runs a single API instance on **Railway** (`api` Docker service with `/healthz` and `ForwardedHeaders` `ForwardLimit = 2`, managed Railway `postgres`, and `client` nginx static container injecting `PM_API_BASE` and `PORT`). Local development is orchestrated via **`.NET Aspire 17`** (`PocketMoney.AppHost`) with a persistent `postgres:16` container and Aspire Dashboard OpenTelemetry + Serilog OTLP telemetry. Scaling note: horizontal scale-out later requires sticky sessions or a SignalR backplane (e.g., Redis).
+MVP runs a single API instance on **Railway** (`api` Docker service with `/healthz` and `ForwardedHeaders` `ForwardLimit = 2`, managed Railway `postgres`, and `client` nginx static container injecting `PM_API_BASE` and `PORT`). Local development is orchestrated via **`.NET Aspire 17`** (`PocketMoney.AppHost`) with a persistent `postgres:18` container (`pocketmoney-postgres18-data` volume) and Aspire Dashboard OpenTelemetry + Serilog OTLP telemetry. Scaling note: horizontal scale-out later requires sticky sessions or a SignalR backplane (e.g., Redis).
 
 ## 8. Cross-Cutting Concerns → NFR Traceability
 
