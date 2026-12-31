@@ -44,12 +44,14 @@ lifecycle:
         If GitHub cannot be reached, report that limitation and continue.
 
     update-github-issue-on-archive:
-      title: Post archive summary on linked GitHub issue
-      description: Comment the archived OpenSpec change path on the linked GitHub issue and optionally offer to close it.
+      title: Post archive summary and close linked GitHub issue
+      description: Comment the archived OpenSpec change path on the linked GitHub issue and close it as completed.
       instructions: |
         Read the archived change's `proposal.md` for a GitHub issue link (`https://github.com/tohidazizi/pocket-money/issues/<id>`).
         If no GitHub issue is linked, skip this action silently.
-        Otherwise, comment the archived location (`openspec/changes/archive/<target-name>/`) and a brief summary on the GitHub issue (avoiding duplicate comments), and ask whether the user also wants to close the GitHub issue.
+        Otherwise:
+        1. Comment the archived location (`openspec/changes/archive/<target-name>/`) and a brief summary on the GitHub issue (avoiding duplicate comments).
+        2. Close the GitHub issue as completed (`gh issue close <id> -R tohidazizi/pocket-money --reason completed`) if it is still open.
         Report any failed GitHub update and continue.
 
   triggers:
@@ -64,4 +66,4 @@ lifecycle:
       mode: auto
     - on: change.archive.completed
       action: update-github-issue-on-archive
-      mode: suggest
+      mode: auto
